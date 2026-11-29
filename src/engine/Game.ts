@@ -1,0 +1,448 @@
+import type { KeyboardProfile, KlaviStore, Results, Settings } from '../state/store';
+import { AccompanimentScheduler, type TimedNote } from './audio/AccompanimentScheduler';
+import { AudioEngine } from './audio/AudioEngine';
+import { TransportClock } from './clock/TransportClock';
+import { KeyboardInput } from './input/keyboardInput';
+import { MidiInput, type MidiDeviceInfo } from './input/midiInput';
+import type { InputEvent } from './input/types';
+import { gradeFor, Judge, type Judgment, type JudgeStats } from './judge/Judge';
+import { compileMap, type CompiledChart, type PlayNote } from './map/compile';
+import type { KlaviMap } from './map/types';
+import { activeKeyboard } from './range/activeKeyboard';
+import { followOctaveShift, type KeyRange } from './range/keyRange';
+import { RangeSetup } from './range/RangeSetup';
+import { Renderer, type FrameState } from './render/Renderer';
+
+/** Song time that passes after the last note before results show. */
+const OUTRO_MS = 1500;
+/** Minimum lead-in so the first notes fall in from the top of the screen. */
+const MIN_LEAD_IN_MS = 1500;
+
+const toTimedNote = (n: PlayNote): TimedNote => ({
+  timeMs: n.timeMs,
+  durationMs: n.endMs - n.timeMs,
+  note: n.note,
+  velocity: n.velocity,
+});
+
+/**
+ * Wires the engine together: input → judge → renderer, transport clock →
+ * accompaniment scheduler. Framework-free; the React shell only calls its
+ * methods and reads the store.
+ */
+export class Game {
+  private audio: AudioEngine | null = null;
+  private map: KlaviMap | null = null;
+  private chart: CompiledChart | null = null;
+  private judge: Judge | null = null;
+  private clock: TransportClock | null = null;
+  private scheduler: AccompanimentScheduler | null = null;
+  private usedWaitMode = false;
+  private destroyed = false;
+  private rangeSetup: RangeSetup | null = null;
+  /** What the keyboard in use sends right now, or null if unknown. */
+  private keyboardRange: KeyRange | null = null;
+
+  private readonly pressed = new Set<number>();
+  private readonly hint = new Set<number>();
+  private readonly midi: MidiInput;
+  private readonly keyboard: KeyboardInput;
+  private readonly unsubscribe: () => void;
+
+  /** Reused every frame so rendering allocates nothing. */
+  private readonly frame: FrameState = {
+    nowMs: 0,
+    scrollMs: 2000,
+    pressed: this.pressed,
+    hint: this.hint,
+    judgmentOf: (i: number): Judgment | undefined => this.judge?.judgmentOf(i),
+    statsVersion: 0,
+    getStats: (): JudgeStats | null => this.judge?.stats ?? null,
+    waiting: false,
+  };
+
+  static async create(host: HTMLElement, store: KlaviStore): Promise<Game> {
+    const renderer = await Renderer.create(host);
+    return new Game(renderer, store);
+  }
+
+  private constructor(
+    private readonly renderer: Renderer,
+    private readonly store: KlaviStore,
+  ) {
+    this.midi = new MidiInput(this.handleInput, this.handleDevices);
+    this.keyboard = new KeyboardInput(this.handleInput, (base) => store.setState({ keyboardOctaveBase: base }));
+    this.keyboard.attach(window);
+    this.unsubscribe = store.subscribe((state, prev) => {
+      if (state.settings !== prev.settings) this.applySettings(state.settings, prev.settings);
+      if (state.midi !== prev.midi || state.keyboards !== prev.keyboards || state.octaveShift !== prev.octaveShift) this.syncKeyboard();
+    });
+    this.syncKeyboard();
+    document.addEventListener('visibilitychange', this.handleVisibility);
+    renderer.app.ticker.add(this.tick);
+    void this.connectMidi();
+  }
+
+  async connectMidi(): Promise<void> {
+    const setMidi = (patch: Partial<ReturnType<KlaviStore['getState']>['midi']>) =>
+      this.store.setState((s) => ({ midi: { ...s.midi, ...patch } }));
+
+    if (!MidiInput.isSupported()) {
+      setMidi({ status: 'unsupported', error: null });
+      return;
+    }
+    setMidi({ status: 'requesting', error: null });
+    try {
+      await this.midi.connect();
+      setMidi({ status: 'ready' });
+    } catch (err) {
+      setMidi({ status: 'denied', error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  loadMap(map: KlaviMap): void {
+    this.stopPlayback();
+    this.map = map;
+    this.prepareChart();
+    this.publishSong();
+    this.store.setState({ status: 'ready', results: null, error: null });
+    this.maybeOfferRangeSetup();
+  }
+
+  /** Creates and unlocks audio, then loads the piano. Call from a click or key press. */
+  async enableAudio(): Promise<AudioEngine | null> {
+    const audio = (this.audio ??= new AudioEngine());
+    audio.liveSound = this.store.getState().settings.liveSound;
+    await audio.resume();
+    if (!audio.isLoaded) {
+      const previous = this.store.getState().status;
+      this.store.setState({ status: 'loading-audio', audioProgress: { loaded: 0, total: 0 } });
+      try {
+        await audio.load((p) => this.store.setState({ audioProgress: { loaded: p.loaded, total: p.total } }));
+      } catch (err) {
+        this.fail(`Could not load the piano samples (${err instanceof Error ? err.message : String(err)}). Check your connection and try again.`);
+        return null;
+      }
+      this.store.setState({ status: previous === 'loading-audio' ? 'ready' : previous, audioProgress: null, audioReady: true });
+    }
+    return this.destroyed ? null : audio;
+  }
+
+  async start(): Promise<void> {
+    if (!this.map || this.rangeSetup) return;
+    this.stopPlayback();
+    const audio = await this.enableAudio();
+    if (!audio || !this.map) return;
+
+    const settings = this.store.getState().settings;
+    this.prepareChart();
+    const chart = this.chart!;
+
+    const clock = new TransportClock(audio.ctx);
+    clock.seek(-Math.max(MIN_LEAD_IN_MS, settings.scrollMs));
+    clock.setRate(settings.rate);
+    this.clock = clock;
+    this.scheduler = new AccompanimentScheduler(clock, chart.accompaniment.map(toTimedNote), audio.accompaniment);
+    this.usedWaitMode = settings.waitMode;
+
+    this.syncBarrier();
+    clock.play();
+    this.scheduler.start();
+    this.store.setState({ status: 'playing', results: null, error: null });
+  }
+
+  pause(): void {
+    if (this.store.getState().status !== 'playing' || !this.clock) return;
+    this.clock.pause();
+    this.scheduler?.resync();
+    this.store.setState({ status: 'paused' });
+  }
+
+  resume(): void {
+    if (this.store.getState().status !== 'paused' || !this.clock) return;
+    this.clock.play();
+    this.scheduler?.resync();
+    this.scheduler?.pump();
+    this.store.setState({ status: 'playing' });
+  }
+
+  togglePause(): void {
+    const { status } = this.store.getState();
+    if (status === 'playing') this.pause();
+    else if (status === 'paused') this.resume();
+  }
+
+  /** Stop and go back to the start of the song, ready to play again. */
+  stop(): void {
+    this.stopPlayback();
+    if (this.map) {
+      this.prepareChart();
+      this.store.setState({ status: 'ready' });
+    }
+    this.maybeOfferRangeSetup();
+  }
+
+  /** The keyboard range setup in progress (the setup screen drives it), or null. */
+  get keyboardSetup(): RangeSetup | null {
+    return this.rangeSetup;
+  }
+
+  /**
+   * Measure a keyboard's range. `device` limits it to one device; null takes
+   * whichever device plays first. Stops the song if one is running.
+   */
+  beginRangeSetup(device: string | null = null): void {
+    const { status } = this.store.getState();
+    if (status === 'playing' || status === 'paused') this.stop();
+    this.openRangeSetup(device, false);
+  }
+
+  /** Save the measured range and close the setup. */
+  saveRangeSetup(): void {
+    const result = this.rangeSetup?.result();
+    if (!result) return;
+    const { midi, keyboards, octaveShift } = this.store.getState();
+    const name = midi.devices.find((d) => d.key === result.device)?.name ?? keyboards[result.device]?.name ?? 'MIDI keyboard';
+    const { [result.device]: _measuredAgain, ...otherShifts } = octaveShift;
+    this.store.setState({ keyboards: { ...keyboards, [result.device]: { name, range: result.range } }, octaveShift: otherShifts });
+    this.closeRangeSetup();
+  }
+
+  /**
+   * Close the setup without saving. If it opened by itself for a new keyboard,
+   * connected keyboards that are still unmeasured are remembered as skipped,
+   * so it doesn't keep coming back (they can still be measured from the sidebar).
+   */
+  closeRangeSetup(): void {
+    const setup = this.rangeSetup;
+    if (!setup) return;
+    this.rangeSetup = null;
+    if (setup.state.firstTime) {
+      const { midi, keyboards } = this.store.getState();
+      const skipped: Record<string, KeyboardProfile> = {};
+      for (const d of midi.devices) if (!(d.key in keyboards)) skipped[d.key] = { name: d.name, range: null };
+      if (Object.keys(skipped).length) this.store.setState({ keyboards: { ...keyboards, ...skipped } });
+    }
+    this.store.setState({ rangeSetup: null });
+  }
+
+  /** Forget the octave shift inferred for a keyboard this session. */
+  resetOctaveShift(device: string): void {
+    const { [device]: _reset, ...rest } = this.store.getState().octaveShift;
+    this.store.setState({ octaveShift: rest });
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.unsubscribe();
+    document.removeEventListener('visibilitychange', this.handleVisibility);
+    this.renderer.app.ticker.remove(this.tick);
+    this.stopPlayback();
+    this.keyboard.dispose();
+    this.midi.dispose();
+    this.renderer.destroy();
+    void this.audio?.dispose();
+    this.audio = null;
+  }
+
+  private readonly tick = (): void => {
+    const { settings, status } = this.store.getState();
+    const { clock, judge, chart } = this;
+
+    if (clock && judge && chart && status === 'playing') {
+      const now = clock.nowMs();
+      for (const event of judge.update(now)) this.renderer.flashJudgment(event);
+      this.syncBarrier();
+      if (now > chart.durationMs + OUTRO_MS || (judge.finished && now > chart.durationMs)) this.finish();
+    }
+
+    const waiting = settings.waitMode && !!clock?.isWaiting;
+    if (waiting && judge) judge.pendingChordNotes(this.hint);
+    else this.hint.clear();
+
+    const frame = this.frame;
+    frame.nowMs = clock ? clock.nowMs() : -settings.scrollMs * 0.5;
+    frame.scrollMs = settings.scrollMs;
+    frame.statsVersion = judge?.version ?? -1;
+    frame.waiting = waiting;
+    this.renderer.render(frame);
+  };
+
+  private readonly handleInput = (event: InputEvent): void => {
+    switch (event.kind) {
+      case 'noteon':
+        this.pressed.add(event.note);
+        this.audio?.noteOn(event.note, event.velocity);
+        if (event.device !== undefined) {
+          this.trackDevice(event.device, event.note);
+          this.rangeSetup?.noteOn(event.note, event.device);
+        }
+        this.judgePress(event.note, event.perfMs);
+        break;
+      case 'noteoff':
+        this.pressed.delete(event.note);
+        this.audio?.noteOff(event.note);
+        this.rangeSetup?.noteOff(event.note);
+        break;
+      case 'sustain':
+        this.audio?.setSustain(event.down);
+        break;
+    }
+  };
+
+  /**
+   * Notes which keyboard is in use and follows its octave shift. Writes to the
+   * store only when either changes, never per note.
+   */
+  private trackDevice(device: string, note: number): void {
+    const { midi, keyboards, octaveShift } = this.store.getState();
+    if (midi.active !== device) this.store.setState({ midi: { ...midi, active: device } });
+    const range = keyboards[device]?.range;
+    if (!range || this.rangeSetup) return;
+    const current = octaveShift[device] ?? 0;
+    const next = followOctaveShift(range, current, note);
+    if (next !== current) this.store.setState({ octaveShift: { ...octaveShift, [device]: next } });
+  }
+
+  /** Draw the keyboard in use (its measured range, shifted), or zoom to the chart when unknown. */
+  private syncKeyboard(): void {
+    const range = activeKeyboard(this.store.getState())?.range ?? null;
+    this.keyboardRange = range;
+    this.renderer.setKeyboard(range);
+    this.syncPlayable();
+  }
+
+  /**
+   * In wait mode, notes the keyboard can't play aren't waited for and are
+   * skipped rather than missed. Outside wait mode they still count as misses
+   * (scoring rules unchanged).
+   */
+  private syncPlayable(): void {
+    if (!this.judge) return;
+    this.judge.setPlayableRange(this.store.getState().settings.waitMode ? this.keyboardRange : null);
+    this.syncBarrier();
+  }
+
+  private readonly handleDevices = (devices: MidiDeviceInfo[]): void => {
+    const { midi } = this.store.getState();
+    const active = devices.some((d) => d.key === midi.active) ? midi.active : (devices[0]?.key ?? null);
+    this.store.setState({ midi: { ...midi, devices, active } });
+    this.maybeOfferRangeSetup();
+  };
+
+  /** Opens the range setup by itself when an unmeasured keyboard is connected and nothing is playing. */
+  private maybeOfferRangeSetup(): void {
+    if (this.rangeSetup || this.destroyed) return;
+    const { status, midi, keyboards } = this.store.getState();
+    if (status === 'playing' || status === 'paused' || status === 'loading-audio') return;
+    if (midi.devices.some((d) => !(d.key in keyboards))) this.openRangeSetup(null, true);
+  }
+
+  private openRangeSetup(device: string | null, firstTime: boolean): void {
+    this.rangeSetup = new RangeSetup(device, firstTime, (rangeSetup) => this.store.setState({ rangeSetup }));
+    this.store.setState({ rangeSetup: this.rangeSetup.state });
+  }
+
+  private judgePress(note: number, perfMs: number): void {
+    const { clock, judge } = this;
+    const { status, settings } = this.store.getState();
+    if (status !== 'playing' || !clock || !judge) return;
+    const songMs = clock.fromPerfTime(perfMs) - settings.inputOffsetMs;
+    const event = judge.press(note, songMs, { waitMode: settings.waitMode });
+    if (!event) return;
+    this.renderer.flashJudgment(event);
+    this.syncBarrier();
+  }
+
+  /** Keeps the wait-mode barrier on the next unplayed chord (or removes it). */
+  private syncBarrier(): void {
+    const { clock, judge } = this;
+    if (!clock || !judge) return;
+    const target = this.store.getState().settings.waitMode ? judge.nextPendingChordStart() : Number.POSITIVE_INFINITY;
+    if (target === clock.barrier) return;
+    clock.moveBarrier(target);
+    this.scheduler?.pump(); // don't wait up to a scheduler tick to play the notes that were held back
+  }
+
+  private applySettings(next: Settings, prev: Settings): void {
+    if (next.rate !== prev.rate && this.clock) {
+      this.clock.setRate(next.rate);
+      this.scheduler?.resync();
+      this.scheduler?.pump();
+    }
+    if (next.waitMode !== prev.waitMode) {
+      if (next.waitMode && this.clock) this.usedWaitMode = true;
+      this.syncPlayable();
+    }
+    if (next.liveSound !== prev.liveSound && this.audio) this.audio.liveSound = next.liveSound;
+    if (next.hands !== prev.hands && this.map && !this.clock) {
+      this.prepareChart();
+      this.publishSong();
+    }
+  }
+
+  private finish(): void {
+    const { judge, clock } = this;
+    if (!judge || !clock) return;
+    clock.pause();
+    this.scheduler?.dispose();
+    this.scheduler = null;
+
+    const stats = judge.stats;
+    const settings = this.store.getState().settings;
+    const results: Results = {
+      points: stats.points,
+      accuracy: stats.accuracy,
+      grade: gradeFor(stats.accuracy, stats.counts.miss),
+      counts: stats.counts,
+      maxCombo: stats.maxCombo,
+      total: stats.total,
+      extraNotes: stats.extraNotes,
+      skipped: stats.skipped,
+      rate: settings.rate,
+      hands: settings.hands,
+      practice: this.usedWaitMode,
+    };
+    this.store.setState({ status: 'finished', results });
+  }
+
+  private stopPlayback(): void {
+    this.scheduler?.dispose();
+    this.scheduler = null;
+    this.clock = null;
+    this.audio?.accompaniment.stop();
+  }
+
+  private prepareChart(): void {
+    if (!this.map) return;
+    this.chart = compileMap(this.map, this.store.getState().settings.hands);
+    this.judge = new Judge(this.chart.player, this.chart.chordStartMs);
+    this.renderer.setChart(this.chart);
+    this.syncPlayable();
+  }
+
+  private publishSong(): void {
+    const { map, chart } = this;
+    if (!map || !chart) return;
+    this.store.setState({
+      song: {
+        title: map.meta.title,
+        composer: map.meta.composer,
+        source: map.meta.source,
+        license: map.meta.license,
+        range: map.range,
+        playerRange: chart.playerRange,
+        playerNotes: chart.player.length,
+      },
+    });
+  }
+
+  private fail(message: string): void {
+    this.stopPlayback();
+    this.store.setState({ status: 'error', error: message, audioProgress: null });
+  }
+
+  private readonly handleVisibility = (): void => {
+    if (document.hidden) this.pause();
+  };
+}
