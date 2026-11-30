@@ -3,6 +3,7 @@ import type { CompiledChart, PlayNote } from '../map/compile';
 import type { JudgeEvent, Judgment, JudgeStats } from '../judge/Judge';
 import type { KeyRange } from '../range/keyRange';
 import { displayRange, keyboardDisplayRange, layoutKeyboard, type KeyboardLayout } from './keyboardLayout';
+import { POPUP_LIFE_MS, pickLevel, popupPose, type PopupPose, type PopupSlot } from './judgmentPopup';
 
 export interface FrameState {
   nowMs: number;
@@ -49,9 +50,23 @@ const JUDGMENT_STYLE: Record<Judgment, { label: string; color: number }> = {
 };
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-const JUDGMENT_FADE_MS = 450;
+/** Judgment labels are rendered once at this size and scaled to fit the keys. */
+const LABEL_FONT_SIZE = 24;
+/** Labels beyond this many on screen at once reuse the oldest. */
+const MAX_POPUPS = 24;
 /** Notes stay drawn this long after their start has passed the hit line (song ms). */
 const TRAIL_MS = 150;
+
+/** A judgment label thrown up from the key it judged. */
+interface Popup extends PopupSlot {
+  sprite: Sprite;
+  /** Where it was thrown from (its centre). */
+  y: number;
+  apexPx: number;
+  /** -1…1: sideways drift and tilt. */
+  drift: number;
+  miss: boolean;
+}
 
 /**
  * PixiJS gameplay view: notes fall onto a keyboard. When the player's MIDI
@@ -64,6 +79,7 @@ export class Renderer {
   private readonly lanes = new Graphics();
   private readonly notesLayer = new Container();
   private readonly keysLayer = new Container();
+  private readonly popupLayer = new Container();
   private readonly hud = new Container();
   private readonly hitLine = new Sprite(Texture.WHITE);
   private readonly noteTexture: Texture;
@@ -71,11 +87,15 @@ export class Renderer {
   private readonly keySprites = new Map<number, Sprite>();
   private readonly sounding = new Set<number>();
 
-  private readonly judgmentText: Text;
+  private readonly labelTextures: Record<Judgment, Texture>;
+  private readonly popups: Popup[] = [];
+  private readonly pose: PopupPose = { rise: 0, dx: 0, alpha: 0, scale: 0, rotation: 0 };
+  /** Labels are drawn at LABEL_FONT_SIZE × this, so they shrink on narrow keys. */
+  private labelScale = 1;
+
   private readonly comboText: Text;
   private readonly scoreText: Text;
   private readonly waitText: Text;
-  private judgmentAt = Number.NEGATIVE_INFINITY;
   private lastStatsVersion = Number.NaN;
 
   private chart: CompiledChart | null = null;
@@ -103,18 +123,18 @@ export class Renderer {
     this.noteTexture = app.renderer.generateTexture(shape);
     shape.destroy();
 
-    this.judgmentText = new Text({ text: '', style: { fontFamily: FONT, fontSize: 28, fontWeight: '800', fill: 0xffffff, letterSpacing: 2 } });
+    this.labelTextures = renderLabels(app);
     this.comboText = new Text({ text: '', style: { fontFamily: FONT, fontSize: 56, fontWeight: '800', fill: 0xffffff } });
     this.scoreText = new Text({ text: '', style: { fontFamily: FONT, fontSize: 18, fontWeight: '600', fill: 0xcbd5e1, align: 'right' } });
     this.waitText = new Text({ text: 'Play the highlighted keys', style: { fontFamily: FONT, fontSize: 16, fontWeight: '600', fill: COLORS.hint } });
-    for (const t of [this.judgmentText, this.comboText, this.waitText]) t.anchor.set(0.5);
+    for (const t of [this.comboText, this.waitText]) t.anchor.set(0.5);
     this.scoreText.anchor.set(1, 0);
-    this.hud.addChild(this.comboText, this.judgmentText, this.scoreText, this.waitText);
+    this.hud.addChild(this.comboText, this.scoreText, this.waitText);
 
     this.hitLine.tint = COLORS.hitLine;
     this.hitLine.alpha = 0.85;
 
-    app.stage.addChild(this.lanes, this.notesLayer, this.keysLayer, this.hitLine, this.hud);
+    app.stage.addChild(this.lanes, this.notesLayer, this.keysLayer, this.hitLine, this.popupLayer, this.hud);
     app.renderer.on('resize', this.relayout);
     this.relayout();
   }
@@ -122,7 +142,7 @@ export class Renderer {
   setChart(chart: CompiledChart | null): void {
     this.chart = chart;
     this.lastStatsVersion = Number.NaN;
-    this.judgmentAt = Number.NEGATIVE_INFINITY;
+    for (const p of this.popups) this.retire(p);
     this.relayout();
   }
 
@@ -134,11 +154,34 @@ export class Renderer {
     this.relayout();
   }
 
+  /**
+   * Throws the judgment's label up from the key it judged, so each note of a
+   * chord gets its own. A label that would overlap a live one is thrown from
+   * a level higher (see pickLevel).
+   */
   flashJudgment(event: JudgeEvent): void {
-    const style = JUDGMENT_STYLE[event.judgment];
-    this.judgmentText.text = style.label;
-    this.judgmentText.style.fill = style.color;
-    this.judgmentAt = performance.now();
+    const key = this.layout?.keys.get(event.note);
+    if (!key) return;
+    const now = performance.now();
+    const texture = this.labelTextures[event.judgment];
+    const scale = this.labelScale;
+    const halfWidth = (texture.width * scale) / 2;
+    const labelHeight = texture.height * scale;
+    const x = key.x + key.width / 2;
+    const level = pickLevel(this.popups, now, x, halfWidth);
+
+    const p = this.acquirePopup();
+    p.active = true;
+    p.bornMs = now;
+    p.x = x;
+    p.y = this.hitY - labelHeight / 2 - 4 - level * labelHeight * 0.9;
+    p.halfWidth = halfWidth;
+    p.level = level;
+    p.apexPx = Math.min(90, Math.max(40, this.hitY * 0.12));
+    p.drift = Math.random() * 2 - 1;
+    p.miss = event.judgment === 'miss';
+    p.sprite.texture = texture;
+    p.sprite.visible = true;
   }
 
   render(frame: FrameState): void {
@@ -176,6 +219,7 @@ export class Renderer {
     for (let i = used; i < this.pool.length; i++) this.pool[i]!.visible = false;
 
     this.paintKeys(frame);
+    this.paintPopups();
     this.paintHud(frame);
   }
 
@@ -183,6 +227,7 @@ export class Renderer {
     this.app.renderer.off('resize', this.relayout);
     this.app.destroy(true, { children: true });
     this.noteTexture.destroy(true);
+    for (const texture of Object.values(this.labelTextures)) texture.destroy(true);
   }
 
   private acquire(index: number): NineSliceSprite {
@@ -194,6 +239,47 @@ export class Renderer {
     }
     sprite.visible = true;
     return sprite;
+  }
+
+  /** A free popup, or the oldest one when all are in use. */
+  private acquirePopup(): Popup {
+    let oldest: Popup | undefined;
+    for (const p of this.popups) {
+      if (!p.active) return p;
+      if (!oldest || p.bornMs < oldest.bornMs) oldest = p;
+    }
+    if (oldest && this.popups.length >= MAX_POPUPS) return oldest;
+    const sprite = new Sprite();
+    sprite.anchor.set(0.5);
+    sprite.visible = false;
+    this.popupLayer.addChild(sprite);
+    const p: Popup = { sprite, active: false, bornMs: 0, x: 0, y: 0, halfWidth: 0, level: 0, apexPx: 0, drift: 0, miss: false };
+    this.popups.push(p);
+    return p;
+  }
+
+  private retire(p: Popup): void {
+    p.active = false;
+    p.sprite.visible = false;
+  }
+
+  private paintPopups(): void {
+    const now = performance.now();
+    const pose = this.pose;
+    for (const p of this.popups) {
+      if (!p.active) continue;
+      const age = now - p.bornMs;
+      if (age >= POPUP_LIFE_MS) {
+        this.retire(p);
+        continue;
+      }
+      popupPose(age, p.apexPx, p.drift, p.miss, pose);
+      const { sprite } = p;
+      sprite.position.set(p.x + pose.dx, p.y - pose.rise);
+      sprite.scale.set(this.labelScale * pose.scale);
+      sprite.rotation = pose.rotation;
+      sprite.alpha = pose.alpha;
+    }
   }
 
   private paintNote(sprite: NineSliceSprite, n: PlayNote, judgmentOf: FrameState['judgmentOf']): void {
@@ -230,11 +316,6 @@ export class Renderer {
 
   private paintHud(frame: FrameState): void {
     const { width } = this.app.screen;
-    const age = performance.now() - this.judgmentAt;
-    const t = Math.min(1, age / JUDGMENT_FADE_MS);
-    this.judgmentText.alpha = 1 - t;
-    this.judgmentText.scale.set(1 + 0.25 * (1 - Math.min(1, age / 90)));
-
     if (frame.statsVersion !== this.lastStatsVersion) {
       this.lastStatsVersion = frame.statsVersion;
       const stats = frame.getStats();
@@ -258,6 +339,7 @@ export class Renderer {
       ? keyboardDisplayRange(this.keyboard, this.chart?.playerRange ?? null)
       : displayRange(this.chart?.range ?? { low: 48, high: 83 });
     this.layout = layoutKeyboard(range.low, range.high, width - margin * 2, margin);
+    this.labelScale = Math.min(22, Math.max(11, this.layout.whiteWidth * 0.55)) / LABEL_FONT_SIZE;
 
     this.buildKeys(height);
     this.drawLanes(height);
@@ -267,7 +349,6 @@ export class Renderer {
     this.hitLine.height = 3;
 
     this.comboText.position.set(width / 2, this.hitY * 0.32);
-    this.judgmentText.position.set(width / 2, this.hitY * 0.32 + 52);
     this.waitText.position.set(width / 2, this.hitY - 22);
   };
 
@@ -320,6 +401,32 @@ export class Renderer {
     this.lanes.rect(x0, 0, x1 - x0, laneHeight).fill({ color: COLORS.offLane, alpha: 0.06 });
     this.lanes.rect(edgeX - 0.5, 0, 1, laneHeight).fill({ color: COLORS.offLane, alpha: 0.45 });
   }
+}
+
+/**
+ * One texture per judgment label, rendered once so popups are plain sprites
+ * (no text re-rendering mid-song). A dark outline keeps them readable over notes.
+ */
+function renderLabels(app: Application): Record<Judgment, Texture> {
+  const resolution = Math.max(2, app.renderer.resolution); // labels pop in slightly larger than 1:1
+  const render = (j: Judgment): Texture => {
+    const { label, color } = JUDGMENT_STYLE[j];
+    const text = new Text({
+      text: label,
+      style: {
+        fontFamily: FONT,
+        fontSize: LABEL_FONT_SIZE,
+        fontWeight: '800',
+        fill: color,
+        letterSpacing: 1,
+        stroke: { color: COLORS.background, width: 5, join: 'round' },
+      },
+    });
+    const texture = app.renderer.generateTexture({ target: text, resolution });
+    text.destroy();
+    return texture;
+  };
+  return { perfect: render('perfect'), great: render('great'), good: render('good'), meh: render('meh'), miss: render('miss') };
 }
 
 /** First index whose note could still be on screen, given notes sorted by start time. */
