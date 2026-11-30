@@ -3,7 +3,7 @@ import type { Game } from '../engine/Game';
 import type { HandSelection } from '../engine/map/compile';
 import { bachPreludeDemo } from '../engine/map/demo';
 import type { MidiDeviceInfo } from '../engine/input/midiInput';
-import { MIN_SUPPORTED_KEYS } from '../engine/map/types';
+import { MIN_SUPPORTED_KEYS, type KlaviMap } from '../engine/map/types';
 import { keyCount } from '../engine/range/keyRange';
 import { updateSettings } from '../state/store';
 import { openMidiFile } from './GameStage';
@@ -11,17 +11,17 @@ import { usePartFit } from './KeyboardFit';
 import { noteName, octaveShiftName, rangeName, smallestKeyboardFor } from './music';
 import { useKlavi } from './useKlavi';
 
-export function Sidebar({ game }: { game: Game | null }) {
+export function Sidebar({ game, onEdit }: { game: Game | null; onEdit: (map: KlaviMap) => void }) {
   return (
     <aside className="sidebar">
-      <SongPanel game={game} />
+      <SongPanel game={game} onEdit={onEdit} />
       <PlayPanel />
       <InputPanel game={game} />
     </aside>
   );
 }
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+export function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="panel">
       <h3 className="panel-title">{title}</h3>
@@ -40,7 +40,7 @@ const LICENSE_LABELS: Record<string, string> = {
 
 const licenseLabel = (license: string) => LICENSE_LABELS[license] ?? license;
 
-function SongPanel({ game }: { game: Game | null }) {
+function SongPanel({ game, onEdit }: { game: Game | null; onEdit: (map: KlaviMap) => void }) {
   const song = useKlavi((s) => s.song);
   const status = useKlavi((s) => s.status);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -67,6 +67,17 @@ function SongPanel({ game }: { game: Game | null }) {
         </button>
         <button className="btn btn-sm" disabled={!game || busy} onClick={() => fileRef.current?.click()}>
           Open MIDI file…
+        </button>
+        <button
+          className="btn btn-sm"
+          disabled={!game?.currentMap || busy}
+          title="Open this song in Create to edit its notes"
+          onClick={() => {
+            const map = game?.currentMap;
+            if (map) onEdit(map);
+          }}
+        >
+          Edit in Create
         </button>
         <input
           ref={fileRef}
@@ -263,7 +274,7 @@ function DeviceRow({ device, game, showActive }: { device: MidiDeviceInfo; game:
   );
 }
 
-function Slider(props: {
+export function Slider(props: {
   label: string;
   value: number;
   min: number;
@@ -290,7 +301,7 @@ function Slider(props: {
   );
 }
 
-function Toggle(props: { label: string; description?: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle(props: { label: string; description?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="toggle">
       <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} />

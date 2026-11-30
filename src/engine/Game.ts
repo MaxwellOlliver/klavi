@@ -1,6 +1,6 @@
 import type { KeyboardProfile, KlaviStore, Results, Settings } from '../state/store';
 import { AccompanimentScheduler, type TimedNote } from './audio/AccompanimentScheduler';
-import { AudioEngine } from './audio/AudioEngine';
+import { sharedAudioEngine, type AudioEngine } from './audio/AudioEngine';
 import { TransportClock } from './clock/TransportClock';
 import { KeyboardInput } from './input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from './input/midiInput';
@@ -111,7 +111,7 @@ export class Game {
 
   /** Creates and unlocks audio, then loads the piano. Call from a click or key press. */
   async enableAudio(): Promise<AudioEngine | null> {
-    const audio = (this.audio ??= new AudioEngine());
+    const audio = (this.audio ??= sharedAudioEngine());
     audio.liveSound = this.store.getState().settings.liveSound;
     await audio.resume();
     if (!audio.isLoaded) {
@@ -241,8 +241,14 @@ export class Game {
     this.keyboard.dispose();
     this.midi.dispose();
     this.renderer.destroy();
-    void this.audio?.dispose();
+    // The audio engine is shared with the editor (see sharedAudioEngine): silence it, don't close it.
+    this.audio?.allNotesOff();
     this.audio = null;
+  }
+
+  /** The loaded map, e.g. to open it in the editor. */
+  get currentMap(): KlaviMap | null {
+    return this.map;
   }
 
   private readonly tick = (): void => {

@@ -49,6 +49,18 @@ describe('AccompanimentScheduler', () => {
     expect(started).toEqual([48, 50, 52]);
   });
 
+  it('takes an edited note list without cutting or repeating queued notes', () => {
+    const { clock, scheduler, started, stops, advance } = setup([note(0, 48), note(100, 50), note(400, 52)]);
+    clock.play();
+    scheduler.resync();
+    scheduler.pump(); // queues 48 and 50 (lookahead 150)
+    scheduler.replaceNotes([note(0, 48), note(100, 50), note(120, 51), note(300, 53), note(400, 52)]);
+    expect(stops()).toBe(1); // only the resync's
+    advance(300);
+    scheduler.pump();
+    expect(started).toEqual([48, 50, 53, 52]); // 51 was inside the window already queued, so it's skipped
+  });
+
   it('cuts queued audio and re-finds its place on resync', () => {
     const { clock, scheduler, started, stops, advance } = setup([note(0, 48), note(500, 50), note(1000, 52)]);
     clock.play();

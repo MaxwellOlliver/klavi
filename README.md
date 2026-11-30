@@ -81,5 +81,28 @@ Grades: SS = 100%, S ≥ 95% with no misses, A ≥ 90%, B ≥ 80%, C ≥ 70%, el
 - Calibration screen (an input-offset slider stands in for now)
 - Note-off judging for held notes (only note starts are judged)
 - Soundfont instruments for non-piano accompaniment (everything plays on the grand piano)
-- `AudioTrackClock` and the hybrid audio layer
-- Song library in IndexedDB, song select, editor (phases 2–3)
+- `AudioTrackClock` and the hybrid audio layer: the editor's audio track isn't played in the game yet
+- Song library in IndexedDB, song select (phases 2–3)
+
+## Create (map editor)
+
+The **Create** tab is a piano roll for making maps, with the song's audio on a track above the notes.
+
+- **Record**: press `R`, and after a one-bar count-in play along on your MIDI keyboard (or the computer keyboard). Notes land where you played them, and the take comes in selected so `Q` snaps it to the grid.
+- **Place**: click the grid to add a note, drag right to set its length. Drag notes to move them, drag their right edge to resize, right-click to delete.
+- **Grid and metronome** follow the map's tempo and time signature. Set the tempo by typing it or with Tap. Changing it keeps notes on their beats.
+- **Audio track**: load an MP3/OGG/WAV, drag the clip to line its beats up with the grid, drag its ends to trim, Alt+drag an end (or type a speed) to stretch it. Speed changes keep the pitch (time-stretched in a worker). Split (`B`) and delete clips to make a shorter version.
+- **Play it** loads the map in the game. **Save…** downloads a `.klavi.json` (the audio file stays separate). The draft, audio included, is kept in the browser.
+
+```
+src/engine/editor/
+  Editor.ts            composition root: transport, recording, pointer gestures, shortcuts
+  EditorView.ts        canvas piano roll (ruler, audio lane, notes, keys)
+  doc.ts               immutable editor doc + edit operations (notes in ticks, clips in ms)
+  history.ts           undo/redo over doc snapshots, drag gestures as one step
+  grid.ts              bars, beats and snapping over meter changes
+  Metronome.ts         lookahead click scheduler
+  AudioTrackPlayer.ts  schedules audio clips on the transport
+  AudioSource.ts       decoded file, waveform peaks, stretched copies (worker)
+src/engine/audio/timeStretch.ts   pitch-preserving time stretch (WSOLA)
+```

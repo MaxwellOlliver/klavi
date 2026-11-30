@@ -27,10 +27,12 @@ export const TICK_MS = 25;
 export class AccompanimentScheduler {
   private cursor = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** Notes before this song time have been scheduled (or skipped by a resync). */
+  private scheduledUntil = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly clock: TransportClock,
-    private readonly notes: readonly TimedNote[], // sorted by timeMs
+    private notes: readonly TimedNote[], // sorted by timeMs
     private readonly instrument: ScheduledInstrument,
   ) {}
 
@@ -48,7 +50,17 @@ export class AccompanimentScheduler {
   /** After pause / seek / rate change: drop queued audio and find the new position. */
   resync(): void {
     this.instrument.stop();
-    this.cursor = lowerBound(this.notes, this.clock.nowMs());
+    this.scheduledUntil = this.clock.nowMs();
+    this.cursor = lowerBound(this.notes, this.scheduledUntil);
+  }
+
+  /**
+   * Swap in an edited note list while playing. Notes already queued keep
+   * sounding and aren't queued twice; edits ahead of the playhead are picked up.
+   */
+  replaceNotes(notes: readonly TimedNote[]): void {
+    this.notes = notes;
+    this.cursor = lowerBound(notes, this.scheduledUntil);
   }
 
   /** Schedule everything inside the lookahead window. Call right after moving the barrier, too. */
@@ -68,6 +80,7 @@ export class AccompanimentScheduler {
         duration: n.durationMs / 1000 / rate,
       });
     }
+    this.scheduledUntil = Math.max(this.scheduledUntil, horizon);
   }
 }
 

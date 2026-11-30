@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Klavi is a browser rhythm game for MIDI pianos: notes fall onto a keyboard and the player plays them. It is piano-faithful (every chart note is a real pitch). The current code is the **phase 1 spike**: MIDI in → falling notes → judge, plus wait mode. README.md lists what is deliberately not built yet (calibration, note-off judging, soundfonts, `AudioTrackClock`, song library/editor). Don't add those as a side effect of other work.
+Klavi is a browser rhythm game for MIDI pianos: notes fall onto a keyboard and the player plays them. It is piano-faithful (every chart note is a real pitch). The current code is the **phase 1 spike**: MIDI in → falling notes → judge, plus wait mode. It also has a map editor (the **Create** tab, `src/engine/editor/`). README.md lists what is deliberately not built yet (calibration, note-off judging, soundfonts, `AudioTrackClock`, song library). Don't add those as a side effect of other work.
 
 ## Commands
 
@@ -90,6 +90,18 @@ Web MIDI can't report how many keys a keyboard has, so the player measures it:
 - **React never renders during play.** The game loop is Pixi's ticker (`Game.tick`).
 - Score, combo and judgments are drawn in the canvas. Never push per-frame data into the store.
 - `Renderer` is allocation-free per frame. It reuses one `FrameState` object and pooled `NineSliceSprite`s, and rebuilds HUD text only when `judge.version` changes. Keep new per-frame code allocation-free.
+
+### Map editor (Create tab)
+
+`App` shows either Play (`GameStage`) or Create (`EditorScreen`), never both: each mounts its own `MidiInput` and `KeyboardInput`, and two `MidiInput`s would steal each other's `onmidimessage`. Both use `sharedAudioEngine()`, so the piano loads once and `Game.destroy` only silences it.
+
+- `Editor.ts` is the editor's composition root (like `Game`). It writes coarse state to `editorStore` (a second vanilla store, prefs persisted to `klavi.editor.v1`). The playhead goes straight to the DOM through `onPosition`, not the store.
+- **The doc is immutable** (`doc.ts`): every edit returns a new `EditorDoc`, and `History` keeps snapshots. Drags call `history.begin()`, `preview()` on each move, then `end()`, so a gesture is one undo step. Call `Editor.changed()` after any doc or selection change. It re-derives the `TempoMap`/`MeterGrid`, syncs playback (`AccompanimentScheduler.replaceNotes`, metronome resync, clip reschedule) and publishes.
+- **Notes are in ticks, audio clips in ms.** Changing the tempo moves notes with the grid and leaves the audio alone, on purpose.
+- Recording follows the game's timing rules: note times come from `clock.fromPerfTime(event.perfMs) - inputOffsetMs`. The take stays outside the doc until recording stops, then lands as one undo step, selected.
+- Clip speed changes keep the pitch: `AudioSource.bufferFor(rate)` renders a stretched copy in `stretch.worker.ts` (`timeStretch.ts`, WSOLA) and returns null until it's ready.
+- In the editor, Space is play/pause (`KeyboardInput`'s `spaceSustains = false`). Shortcuts avoid the QWERTY-piano letters (A–', Z, X).
+- The draft persists in `state/editorDraft.ts`: the map in localStorage, the audio blob in IndexedDB. Exported maps carry an optional `audio` field (clip layout and file name, not the audio itself).
 
 ### Testability pattern
 

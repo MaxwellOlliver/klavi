@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Game } from '../engine/Game';
 import { bachPreludeDemo } from '../engine/map/demo';
 import { importMidi } from '../engine/map/importMidi';
+import type { KlaviMap } from '../engine/map/types';
 import { klaviStore } from '../state/store';
 import { KeyboardFit } from './KeyboardFit';
 import { KeyboardSetupCard } from './KeyboardSetup';
@@ -11,6 +12,8 @@ import { useKlavi } from './useKlavi';
 interface Props {
   game: Game | null;
   onGame: (game: Game | null) => void;
+  /** Song to load when the game starts (the demo if null). */
+  initialMap?: KlaviMap | null;
 }
 
 export async function openMidiFile(game: Game, file: File): Promise<void> {
@@ -22,8 +25,9 @@ export async function openMidiFile(game: Game, file: File): Promise<void> {
   }
 }
 
-export function GameStage({ game, onGame }: Props) {
+export function GameStage({ game, onGame, initialMap = null }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const initialRef = useRef(initialMap);
   const [dragging, setDragging] = useState(false);
   const status = useKlavi((s) => s.status);
 
@@ -42,7 +46,7 @@ export function GameStage({ game, onGame }: Props) {
           return;
         }
         instance = created;
-        created.loadMap(bachPreludeDemo());
+        created.loadMap(initialRef.current ?? bachPreludeDemo());
         onGame(created);
       })
       .catch((err: unknown) => {

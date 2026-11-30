@@ -2,6 +2,18 @@ import { SplendidGrandPiano, type LoadProgress, type Smplr, type StopFn } from '
 import type { ScheduledInstrument } from './AccompanimentScheduler';
 
 const ACCOMPANIMENT_STOP_ID = 'klavi-accompaniment';
+const PREVIEW_STOP_ID = 'klavi-preview';
+
+let shared: AudioEngine | null = null;
+
+/**
+ * The page's one AudioEngine, shared by the game and the editor so the piano
+ * samples load once and switching screens doesn't drop the AudioContext.
+ * Never disposed.
+ */
+export function sharedAudioEngine(): AudioEngine {
+  return (shared ??= new AudioEngine());
+}
 
 /**
  * Owns the AudioContext and the sampled piano.
@@ -90,6 +102,13 @@ export class AudioEngine {
       this.piano?.stop({ stopId: ACCOMPANIMENT_STOP_ID });
     },
   };
+
+  /** Play a note briefly, e.g. when one is placed or dragged in the editor. */
+  preview(note: number, velocity = 80, duration = 0.35): void {
+    if (!this.loaded || !this.piano) return;
+    this.piano.stop({ stopId: PREVIEW_STOP_ID });
+    this.piano.start({ note, velocity, duration, stopId: PREVIEW_STOP_ID });
+  }
 
   allNotesOff(): void {
     this.piano?.stop();

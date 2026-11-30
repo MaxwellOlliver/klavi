@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { bachPreludeDemo } from '../map/demo';
+import {
+  addNotes,
+  clipDurationMs,
+  clipEndMs,
+  docFromMap,
+  emptyDoc,
+  mapFromDoc,
+  moveClip,
+  moveNotes,
+  partForHand,
+  quantizeNotes,
+  resizeNotes,
+  setAudioSource,
+  setTempo,
+  splitClip,
+  stretchClip,
+  trimClipEnd,
+  trimClipStart,
+  type EditorDoc,
+} from './doc';
+import { MeterGrid } from './grid';
+
+function withNotes(notes: [tick: number, note: number][]): { doc: EditorDoc; ids: number[] } {
+  const doc = emptyDoc();
+  return addNotes(
+    doc,
+    notes.map(([tick, note]) => ({ tick, note, durationTicks: 240, velocity: 80, partId: 'rh' })),
+  );
+}
+
+describe('editor doc', () => {
+  it('round-trips a map, leaving empty hand parts out', () => {
+    const map = bachPreludeDemo();
+    const back = mapFromDoc(docFromMap(map));
+    expect(back.parts.map((p) => p.notes.length)).toEqual(map.parts.map((p) => p.notes.length));
+    expect(back.parts[0]!.notes.slice(0, 3)).toEqual(map.parts[0]!.notes.slice(0, 3));
+    expect(back.range).toEqual(map.range);
+
+    expect(mapFromDoc(emptyDoc()).parts).toEqual([]);
+  });
+
+  it('always has a part for each hand', () => {
+    const map = bachPreludeDemo();
+    const doc = docFromMap({ ...map, parts: [map.parts[0]!] });
+    expect(partForHand(doc, 'L').hand).toBe('L');
+    expect(partForHand(doc, 'R').id).toBe('rh');
+  });
+
+  it('keeps notes sorted by time then pitch', () => {
+    const { doc } = withNotes([
+      [480, 64],
+      [0, 67],
+      [0, 60],
+    ]);
+    expect(doc.notes.map((n) => [n.tick, n.note])).toEqual([
+      [0, 60],
+      [0, 67],
+      [480, 64],
+    ]);
+  });
+
+  it('moves a chord as a group, stopping at the piano edges and the song start', () => {
+    const { doc, ids } = withNotes([
+      [100, 105],
+      [100, 60],
+    ]);
+    const moved = moveNotes(doc, new Set(ids), -500, 12);
+    // Only 3 semitones of room above A7 (105) to C8, and 100 ticks before the start.
+    expect(moved.notes.map((n) => [n.tick, n.note])).toEqual([
+      [0, 63],
+      [0, 108],
+    ]);
+  });
+
+  it('resizes without going below the minimum length', () => {
+    const { doc, ids } = withNotes([[0, 60]]);
+    expect(resizeNotes(doc, new Set(ids), -1000, 60).notes[0]!.durationTicks).toBe(60);
+    expect(resizeNotes(doc, new Set(ids), 120, 60).notes[0]!.durationTicks).toBe(360);
+  });
+
+  it('quantizes starts and ends to the grid', () => {
+    const grid = new MeterGrid([], 960);
+    const { doc, ids } = addNotes(emptyDoc(), [
+      { tick: 250, note: 60, durationTicks: 200, velocity: 80, partId: 'rh' },
+      { tick: 1190, note: 62, durationTicks: 10, velocity: 80, partId: 'rh' },
+    ]);
+    const q = quantizeNotes(doc, new Set(ids), (t) => grid.snap(t, 240), 240);
+    expect(q.notes.map((n) => [n.tick, n.durationTicks])).toEqual([
+      [240, 240],
+      [1200, 240], // a grain-of-sand note keeps one grid step
+    ]);
+  });
+
+  it('changing the tempo keeps notes on their ticks', () => {
+    const { doc } = withNotes([[960, 60]]);
+    const faster = setTempo(doc, 150);
+    expect(faster.tempo[0]!.bpm).toBe(150);
+    expect(faster.notes[0]!.tick).toBe(960);
+    expect(setTempo(doc, 9999).tempo[0]!.bpm).toBe(400);
+  });
+});
+
+describe('audio clips', () => {
+  const source = { id: 7, fileName: 'song.ogg', durationMs: 10_000 };
+  const base = () => setAudioSource(emptyDoc(), source);
+  const clipOf = (doc: EditorDoc, i = 0) => doc.audio!.clips[i]!;
+
+  it('starts as one clip with the whole file', () => {
+    const doc = base();
+    expect(clipOf(doc)).toMatchObject({ sourceStartMs: 0, sourceEndMs: 10_000, startMs: 0, rate: 1 });
+    expect(mapFromDoc(doc).audio).toEqual({ fileName: 'song.ogg', gain: 0.8, clips: [{ sourceStartMs: 0, sourceEndMs: 10_000, startMs: 0, rate: 1 }] });
+  });
+
+  it('trims the start without moving the audio on the timeline', () => {
+    let doc = base();
+    const id = clipOf(doc).id;
+    doc = trimClipStart(doc, id, 1500);
+    expect(clipOf(doc)).toMatchObject({ startMs: 1500, sourceStartMs: 1500, sourceEndMs: 10_000 });
+    // Can't trim back past the beginning of the file.
+    doc = trimClipStart(doc, id, -400);
+    expect(clipOf(doc)).toMatchObject({ startMs: 0, sourceStartMs: 0 });
+  });
+
+  it('trims the end within the file', () => {
+    let doc = base();
+    const id = clipOf(doc).id;
+    doc = trimClipEnd(doc, id, 4000, 10_000);
+    expect(clipEndMs(clipOf(doc))).toBe(4000);
+    doc = trimClipEnd(doc, id, 99_000, 10_000);
+    expect(clipOf(doc).sourceEndMs).toBe(10_000);
+  });
+
+  it('stretches by dragging an end: the other end stays put', () => {
+    let doc = base();
+    const id = clipOf(doc).id;
+    doc = stretchClip(doc, id, 'end', 8000); // 10 s of audio in 8 s
+    expect(clipOf(doc).rate).toBe(1.25);
+    expect(clipDurationMs(clipOf(doc))).toBe(8000);
+
+    doc = moveClip(doc, id, 2000); // now 2 s … 10 s
+    doc = stretchClip(doc, id, 'start', -500); // drag the start left: stops at 0, so 10 s long again
+    expect(clipOf(doc).rate).toBe(1);
+    expect(clipOf(doc).startMs).toBe(0);
+    expect(clipEndMs(clipOf(doc))).toBe(10_000);
+  });
+
+  it('splits at a song time, accounting for speed', () => {
+    let doc = base();
+    const id = clipOf(doc).id;
+    doc = stretchClip(doc, id, 'end', 5000); // rate 2
+    const split = splitClip(doc, id, 1000);
+    expect(split.rightId).not.toBeNull();
+    const [left, right] = split.doc.audio!.clips;
+    expect(left).toMatchObject({ startMs: 0, sourceStartMs: 0, sourceEndMs: 2000 });
+    expect(right).toMatchObject({ startMs: 1000, sourceStartMs: 2000, sourceEndMs: 10_000, rate: 2 });
+    expect(splitClip(doc, id, 99_000).rightId).toBeNull();
+  });
+});
