@@ -68,8 +68,8 @@ export function App() {
     setScreen('studio');
   };
 
-  const playSong = (map: KlaviMap, audio: DecodedAudio | null) => {
-    setStudioSong(map, audio);
+  const playSong = (map: KlaviMap, audio: DecodedAudio | null, mapId: string) => {
+    setStudioSong(map, audio, mapId);
     setScreen('play');
   };
 

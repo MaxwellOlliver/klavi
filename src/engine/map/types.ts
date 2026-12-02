@@ -78,6 +78,12 @@ export interface KlaviMap {
     license: MapLicense;
     /** Where the notes came from, e.g. a Mutopia URL or "Imported: file.mid". */
     source?: string;
+    /**
+     * The song's cover image, shown as its thumbnail: a base64 data URL
+     * (PNG, JPEG, WebP or GIF; see isCoverImage). Kept small (Studio shrinks
+     * uploads), so it lives in the map and travels with it everywhere.
+     */
+    cover?: string;
   };
   /** Ticks per quarter note. */
   ppq: number;

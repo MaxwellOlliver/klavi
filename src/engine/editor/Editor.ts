@@ -38,6 +38,7 @@ import {
   setAudioMix,
   setAudioSource,
   setClipIn,
+  setCover,
   setClipOut,
   setClipRate,
   setMeta,
@@ -241,15 +242,21 @@ export class Editor {
     try {
       if (PACKAGE_FILE.test(file.name)) {
         const { map, audio } = unpackKlavi(new Uint8Array(await file.arrayBuffer()));
-        this.loadMap(map);
+        this.loadMap(this.keepingCover(map));
         if (audio) await this.loadAudio(new Blob([audio.bytes as BlobPart]), audio.name);
-      } else if (MIDI_FILE.test(file.name)) this.loadMap(importMidi(await file.arrayBuffer(), file.name));
-      else if (MAP_FILE.test(file.name)) this.loadMap(parseKlaviMap(JSON.parse(await file.text())));
+      } else if (MIDI_FILE.test(file.name)) this.loadMap(this.keepingCover(importMidi(await file.arrayBuffer(), file.name)));
+      else if (MAP_FILE.test(file.name)) this.loadMap(this.keepingCover(parseKlaviMap(JSON.parse(await file.text()))));
       else if (file.type.startsWith('audio/') || AUDIO_FILE.test(file.name)) await this.loadAudio(file, file.name);
       else throw new Error('Klavi opens .klavi packages, .mid files, .json maps and audio files (MP3, OGG, WAV…).');
     } catch (err) {
       this.store.setState({ error: `Couldn't open ${file.name}: ${err instanceof Error ? err.message : String(err)}` });
     }
+  }
+
+  /** A file opened over this map keeps the map's cover unless it brings its own (a .mid never has one). */
+  private keepingCover(map: KlaviMap): KlaviMap {
+    const cover = this.history.present.meta.cover;
+    return cover && !map.meta.cover ? { ...map, meta: { ...map.meta, cover } } : map;
   }
 
   static isMapFile(file: File): boolean {
@@ -531,6 +538,13 @@ export class Editor {
 
   setMeta(patch: Partial<EditorDoc['meta']>): void {
     this.commit(setMeta(this.history.present, patch), 'meta');
+  }
+
+  /** Set the map's cover image (a data URL that passes isCoverImage), or remove it with null. One undo step. */
+  setCover(cover: string | null): void {
+    const doc = this.history.present;
+    const next = setCover(doc, cover);
+    if (next !== doc) this.commit(next);
   }
 
   selectClip(id: number | null): void {

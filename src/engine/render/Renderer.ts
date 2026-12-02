@@ -17,13 +17,15 @@ export interface FrameState {
   statsVersion: number;
   getStats: () => JudgeStats | null;
   waiting: boolean;
+  /** Survival health, 0…1; NaN hides the health bar (other modes). */
+  health: number;
 }
 
 /** What the HUD shows about the song: set when a run starts or its settings change, never per frame. */
 export interface SongHud {
   title: string;
   composer?: string;
-  /** Hands, speed and wait mode, e.g. "Right hand · 75%". */
+  /** Mode, hands and speed, e.g. "Practice · Right hand · 75%". */
   mods: string;
 }
 
@@ -51,7 +53,17 @@ const COLORS = {
   eq: 0xff2bd6,
   progress: 0x8b5cff,
   muted: 0x7a7aa3,
+  /** Survival health: plenty, getting low, nearly gone. */
+  healthHigh: 0x22e8ff,
+  healthMid: 0x8b5cff,
+  healthLow: 0xff3d6e,
 } as const;
+
+/** How strongly the song's cover shows behind the notes (0…1): dim, so the notes stay easy to read. */
+const COVER_ALPHA = 0.3;
+
+/** Survival health bar size (px) and how fast the shown level catches up with the real one (per frame). */
+const HEALTH_BAR = { width: 220, height: 4, ease: 0.18 } as const;
 
 /** CSS colours for the textures drawn once on a canvas. */
 const NOTE_LOOKS = {
@@ -127,6 +139,17 @@ export class Renderer {
   private readonly hitLine: Sprite;
   private readonly progressTrack = new Sprite(Texture.WHITE);
   private readonly progressFill = new Sprite(Texture.WHITE);
+  private readonly healthTrack = new Sprite(Texture.WHITE);
+  private readonly healthFill = new Sprite(Texture.WHITE);
+  /** The level the health bar shows; eases towards FrameState.health. NaN while hidden. */
+  private shownHealth = Number.NaN;
+  /** The song's cover, dimmed behind the notes (see setCover); hidden when the song has none. */
+  private readonly coverSprite = new Sprite(Texture.EMPTY);
+  private coverTexture: Texture | null = null;
+  private coverUrl: string | null = null;
+  /** Bumped by every setCover, so a cover that finishes loading late can't replace a newer one. */
+  private coverToken = 0;
+  private destroyed = false;
 
   private readonly noteTextures: Record<NoteLook, Texture>;
   private readonly fadeDown: Texture;
@@ -224,7 +247,10 @@ export class Renderer {
     this.glow = new Sprite(this.glowTexture);
     this.floorFade = new Sprite(this.fadeDown);
     this.floorFade.tint = COLORS.background;
-    this.backdrop.addChild(this.glow, this.floor, this.floorFade, this.eqBars);
+    // The cover goes over the floor (its fade would cut a hard edge into the picture) and under everything else.
+    this.coverSprite.alpha = COVER_ALPHA;
+    this.coverSprite.visible = false;
+    this.backdrop.addChild(this.glow, this.floor, this.floorFade, this.coverSprite, this.eqBars);
     this.hitLine = new Sprite(this.hitLineTexture);
 
     this.labelTextures = renderLabels(app);
@@ -269,6 +295,12 @@ export class Renderer {
     for (const t of [this.scoreText, this.accuracyText, this.escText]) t.anchor.set(1, 0);
     this.progressTrack.alpha = 0.06;
     this.progressFill.tint = COLORS.progress;
+    this.healthTrack.alpha = 0.1;
+    this.healthTrack.height = HEALTH_BAR.height;
+    this.healthTrack.width = HEALTH_BAR.width;
+    this.healthFill.height = HEALTH_BAR.height;
+    this.healthTrack.visible = false;
+    this.healthFill.visible = false;
     this.hud.addChild(
       this.comboText,
       this.comboLabel,
@@ -281,6 +313,8 @@ export class Renderer {
       this.escText,
       this.progressTrack,
       this.progressFill,
+      this.healthTrack,
+      this.healthFill,
     );
 
     app.stage.addChild(this.backdrop, this.lanes, this.laneGuides, this.notesLayer, this.beamsLayer, this.keysLayer, this.hitLine, this.popupLayer, this.hud);
@@ -302,6 +336,53 @@ export class Renderer {
     if (current === range || (current && range && current.low === range.low && current.high === range.high)) return;
     this.keyboard = range;
     this.relayout();
+  }
+
+  /**
+   * Show the song's cover (map.meta.cover, a data URL) dimmed behind the
+   * notes, or nothing with null. The picture is decoded and baked once; the
+   * same cover again is a no-op.
+   */
+  async setCover(url: string | null): Promise<void> {
+    if (url === this.coverUrl) return;
+    this.coverUrl = url;
+    const token = ++this.coverToken;
+    if (!url) {
+      this.showCover(null);
+      return;
+    }
+    let texture: Texture;
+    try {
+      texture = await bakeCover(url);
+    } catch {
+      if (token === this.coverToken) this.showCover(null); // not a readable image: plain backdrop
+      return;
+    }
+    if (token !== this.coverToken || this.destroyed) {
+      texture.destroy(true);
+      return;
+    }
+    this.showCover(texture);
+  }
+
+  private showCover(texture: Texture | null): void {
+    this.coverTexture?.destroy(true);
+    this.coverTexture = texture;
+    this.coverSprite.texture = texture ?? Texture.EMPTY;
+    this.coverSprite.visible = texture !== null;
+    this.layoutCover();
+  }
+
+  /** The cover fills the playfield above the keyboard, cropped to keep its shape (like CSS background-size: cover). */
+  private layoutCover(): void {
+    const texture = this.coverTexture;
+    if (!texture) return;
+    const width = this.app.screen.width;
+    const height = this.hitY;
+    const scale = Math.max(width / texture.width, height / texture.height);
+    this.coverSprite.width = texture.width * scale;
+    this.coverSprite.height = texture.height * scale;
+    this.coverSprite.position.set((width - this.coverSprite.width) / 2, (height - this.coverSprite.height) / 2);
   }
 
   /** The song line at the top left. Rebuilds text, so call it when a run starts or its settings change. */
@@ -384,8 +465,12 @@ export class Renderer {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.coverToken++;
     this.app.renderer.off('resize', this.relayout);
     this.app.destroy(true, { children: true });
+    this.coverTexture?.destroy(true);
+    this.coverTexture = null;
     const textures = [
       ...Object.values(this.noteTextures),
       ...Object.values(this.labelTextures),
@@ -506,6 +591,22 @@ export class Renderer {
     const duration = this.chart?.durationMs ?? 0;
     const progress = duration > 0 ? Math.min(1, Math.max(0, frame.nowMs / duration)) : 0;
     this.progressFill.width = this.app.screen.width * progress;
+    this.paintHealth(frame.health);
+  }
+
+  /** The survival health bar under the song line. Its colour warns as it runs low. */
+  private paintHealth(health: number): void {
+    const visible = !Number.isNaN(health);
+    this.healthTrack.visible = visible;
+    this.healthFill.visible = visible;
+    if (!visible) {
+      this.shownHealth = Number.NaN;
+      return;
+    }
+    const shown = Number.isNaN(this.shownHealth) ? health : this.shownHealth + (health - this.shownHealth) * HEALTH_BAR.ease;
+    this.shownHealth = Math.abs(shown - health) < 0.001 ? health : shown;
+    this.healthFill.width = HEALTH_BAR.width * this.shownHealth;
+    this.healthFill.tint = health > 0.5 ? COLORS.healthHigh : health > 0.25 ? COLORS.healthMid : COLORS.healthLow;
   }
 
   private readonly relayout = (): void => {
@@ -520,6 +621,7 @@ export class Renderer {
     this.labelScale = Math.min(22, Math.max(11, this.layout.whiteWidth * 0.6)) / LABEL_FONT_SIZE;
 
     this.drawBackdrop(width);
+    this.layoutCover();
     this.buildKeys(height);
     this.drawLanes();
 
@@ -547,7 +649,10 @@ export class Renderer {
   private layoutSongHud(): void {
     this.titleText.position.set(30, 22);
     this.composerText.position.set(30, 46);
-    this.modsText.position.set(30, this.composerText.text ? 72 : 50);
+    const modsY = this.composerText.text ? 72 : 50;
+    this.modsText.position.set(30, modsY);
+    this.healthTrack.position.set(30, modsY + 26);
+    this.healthFill.position.set(30, modsY + 26);
   }
 
   /** The glow behind the keyboard, the grid floor running into the distance and the faint bars along the top. */
@@ -726,6 +831,35 @@ function canvasTexture(width: number, height: number, draw: (ctx: CanvasRenderin
     draw(ctx);
   }
   return new Texture({ source: new CanvasSource({ resource: canvas, resolution: TEXTURE_RESOLUTION }) });
+}
+
+/**
+ * The song's cover, baked once for the backdrop: blurred a little (it's shown
+ * much bigger than it's stored, so this hides the upscaling) and darkened
+ * towards the top, where the HUD text sits.
+ */
+async function bakeCover(url: string): Promise<Texture> {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || width === 0 || height === 0) throw new Error('unreadable cover');
+  const blur = Math.max(1, Math.round(Math.max(width, height) / 400));
+  ctx.filter = `blur(${blur}px)`;
+  ctx.drawImage(image, -blur * 2, -blur * 2, width + blur * 4, height + blur * 4); // drawn past the edges so they stay sharp-cornered
+  ctx.filter = 'none';
+  const shade = ctx.createLinearGradient(0, 0, 0, height);
+  shade.addColorStop(0, 'rgba(2, 2, 6, 0.6)');
+  shade.addColorStop(0.35, 'rgba(2, 2, 6, 0)');
+  shade.addColorStop(1, 'rgba(2, 2, 6, 0.15)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+  return new Texture({ source: new CanvasSource({ resource: canvas }) });
 }
 
 /** A white strip whose opacity follows `stops` ([offset, alpha]) from top to bottom; tinted where it's used. */

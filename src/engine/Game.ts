@@ -10,7 +10,9 @@ import { AudioTrackPlayer } from './editor/AudioTrackPlayer';
 import { KeyboardInput } from './input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from './input/midiInput';
 import type { InputEvent } from './input/types';
-import { gradeFor, Judge, type Judgment, type JudgeStats } from './judge/Judge';
+import { AutoPlayer } from './judge/AutoPlayer';
+import { gradeFor, Judge, type JudgeEvent, type Judgment, type JudgeStats } from './judge/Judge';
+import { FULL_HEALTH, healthAfter, isFailed, MODE_NAMES, waitsAtChords, type PlayMode } from './judge/modes';
 import { compileMap, type CompiledChart, type PlayNote } from './map/compile';
 import { mapFingerprint } from './map/fingerprint';
 import { previewStartMs } from './map/songStats';
@@ -35,7 +37,6 @@ const toTimedNote = (n: PlayNote): TimedNote => ({
 });
 
 const HAND_LABELS = { both: 'Both hands', R: 'Right hand', L: 'Left hand' } as const;
-
 /** The score so far and where the song is, read once when the pause menu opens. */
 export interface RunSnapshot {
   points: number;
@@ -44,6 +45,9 @@ export interface RunSnapshot {
   /** Song ms, from 0. */
   positionMs: number;
   durationMs: number;
+  mode: PlayMode;
+  /** Survival health 0…1, or null in the other modes. */
+  health: number | null;
 }
 
 /**
@@ -58,7 +62,12 @@ export class Game {
   private judge: Judge | null = null;
   private clock: TransportClock | null = null;
   private scheduler: AccompanimentScheduler | null = null;
-  private usedWaitMode = false;
+  /** The mode of the current run, fixed when it starts (settings.mode can change while song select is up). */
+  private runMode: PlayMode = 'normal';
+  /** Survival health, 0…1. */
+  private health = FULL_HEALTH;
+  /** Plays the player's part in auto mode; null otherwise. */
+  private autoPlayer: AutoPlayer | null = null;
   private destroyed = false;
   private rangeSetup: RangeSetup | null = null;
   /** What the keyboard in use sends right now, or null if unknown. */
@@ -89,6 +98,7 @@ export class Game {
     statsVersion: 0,
     getStats: (): JudgeStats | null => this.judge?.stats ?? null,
     waiting: false,
+    health: Number.NaN,
   };
 
   static async create(host: HTMLElement, store: KlaviStore): Promise<Game> {
@@ -138,6 +148,7 @@ export class Game {
     this.stopPlayback();
     this.map = map;
     this.setSongAudio(map.audio && audio?.fileName === map.audio.fileName ? audio : null);
+    void this.renderer.setCover(map.meta.cover ?? null); // behind the notes; song select covers it until a run
     this.prepareChart();
     this.publishSong();
     this.store.setState({ status: 'ready', results: null, error: null });
@@ -173,15 +184,19 @@ export class Game {
     if (!(await this.songAudioReady())) return;
 
     const settings = this.store.getState().settings;
+    this.runMode = settings.mode;
+    this.health = FULL_HEALTH;
     this.prepareChart();
     const chart = this.chart!;
+    const auto = this.runMode === 'auto';
 
     const clock = new TransportClock(audio.ctx);
     clock.seek(-Math.max(MIN_LEAD_IN_MS, settings.scrollMs));
     clock.setRate(settings.rate);
     this.clock = clock;
-    this.scheduler = new AccompanimentScheduler(clock, chart.accompaniment.map(toTimedNote), audio.accompaniment);
-    this.usedWaitMode = settings.waitMode;
+    // In auto play the game plays the player's part too.
+    this.scheduler = new AccompanimentScheduler(clock, (auto ? chart.notes : chart.accompaniment).map(toTimedNote), audio.accompaniment);
+    this.autoPlayer = auto ? new AutoPlayer(chart.player) : null;
     this.track ??= new AudioTrackPlayer(audio.ctx);
 
     this.syncBarrier();
@@ -251,7 +266,15 @@ export class Game {
     const { judge, clock, chart } = this;
     if (!judge || !clock || !chart) return null;
     const stats = judge.stats;
-    return { points: stats.points, accuracy: stats.accuracy, combo: stats.combo, positionMs: Math.max(0, clock.nowMs()), durationMs: chart.durationMs };
+    return {
+      points: stats.points,
+      accuracy: stats.accuracy,
+      combo: stats.combo,
+      positionMs: Math.max(0, clock.nowMs()),
+      durationMs: chart.durationMs,
+      mode: this.runMode,
+      health: this.runMode === 'survival' ? this.health : null,
+    };
   }
 
   pause(): void {
@@ -371,13 +394,14 @@ export class Game {
 
     if (clock && judge && chart && status === 'playing') {
       const now = clock.nowMs();
-      for (const event of judge.update(now)) this.renderer.flashJudgment(event);
+      this.autoPlayer?.update(now, this.pressed, this.autoPress);
+      for (const event of judge.update(now)) this.onJudged(event);
       this.track?.check(); // keeps the recording on the transport if the audio clock stalls
       this.syncBarrier();
       if (now > chart.durationMs + OUTRO_MS || (judge.finished && now > chart.durationMs)) this.finish();
     }
 
-    const waiting = settings.waitMode && !!clock?.isWaiting;
+    const waiting = !!clock?.isWaiting && waitsAtChords(this.runMode);
     if (waiting && judge) judge.pendingChordNotes(this.hint);
     else this.hint.clear();
 
@@ -386,8 +410,23 @@ export class Game {
     frame.scrollMs = settings.scrollMs;
     frame.statsVersion = judge?.version ?? -1;
     frame.waiting = waiting;
+    frame.health = clock && this.runMode === 'survival' ? this.health : Number.NaN;
     this.renderer.render(frame);
   };
+
+  /** Auto play: Klavi plays the note right on time. */
+  private readonly autoPress = (n: PlayNote): void => {
+    const event = this.judge?.press(n.note, n.timeMs);
+    if (event) this.onJudged(event);
+  };
+
+  /** Every judgment goes through here: the label on the key, and survival health. */
+  private onJudged(event: JudgeEvent): void {
+    this.renderer.flashJudgment(event);
+    if (this.runMode !== 'survival') return;
+    this.health = healthAfter(this.health, event.judgment);
+    if (isFailed(this.health)) this.finish(true);
+  }
 
   private readonly handleInput = (event: InputEvent): void => {
     // Whoever loaded the sound (Start, the sound picker, the editor), the player hears their keys.
@@ -436,13 +475,13 @@ export class Game {
   }
 
   /**
-   * In wait mode, notes the keyboard can't play aren't waited for and are
-   * skipped rather than missed. Outside wait mode they still count as misses
-   * (scoring rules unchanged).
+   * In practice (wait mode), notes the keyboard can't play aren't waited for
+   * and are skipped rather than missed. In the other modes they still count as
+   * misses (scoring rules unchanged).
    */
   private syncPlayable(): void {
     if (!this.judge) return;
-    this.judge.setPlayableRange(this.store.getState().settings.waitMode ? this.keyboardRange : null);
+    this.judge.setPlayableRange(waitsAtChords(this.runMode) ? this.keyboardRange : null);
     this.syncBarrier();
   }
 
@@ -470,11 +509,12 @@ export class Game {
   private judgePress(note: number, perfMs: number): void {
     const { clock, judge } = this;
     const { status, settings } = this.store.getState();
-    if (status !== 'playing' || !clock || !judge) return;
+    // In auto play the player's keys still sound, but Klavi does the playing.
+    if (status !== 'playing' || !clock || !judge || this.autoPlayer) return;
     const songMs = clock.fromPerfTime(perfMs) - settings.inputOffsetMs;
-    const event = judge.press(note, songMs, { waitMode: settings.waitMode });
+    const event = judge.press(note, songMs, { waitMode: waitsAtChords(this.runMode) });
     if (!event) return;
-    this.renderer.flashJudgment(event);
+    this.onJudged(event);
     this.syncBarrier();
   }
 
@@ -482,7 +522,7 @@ export class Game {
   private syncBarrier(): void {
     const { clock, judge } = this;
     if (!clock || !judge) return;
-    const target = this.store.getState().settings.waitMode ? judge.nextPendingChordStart() : Number.POSITIVE_INFINITY;
+    const target = waitsAtChords(this.runMode) ? judge.nextPendingChordStart() : Number.POSITIVE_INFINITY;
     if (target === clock.barrier) return;
     clock.moveBarrier(target);
     this.scheduler?.pump(); // don't wait up to a scheduler tick to play the notes that were held back
@@ -490,7 +530,7 @@ export class Game {
   }
 
   private applySettings(next: Settings, prev: Settings): void {
-    if (this.clock && (next.rate !== prev.rate || next.waitMode !== prev.waitMode)) this.publishHud();
+    if (this.clock && next.rate !== prev.rate) this.publishHud();
     if (next.rate !== prev.rate) {
       this.prepareSongAudio();
       if (this.clock) {
@@ -500,10 +540,6 @@ export class Game {
         this.scheduleTrack();
       }
     }
-    if (next.waitMode !== prev.waitMode) {
-      if (next.waitMode && this.clock) this.usedWaitMode = true;
-      this.syncPlayable();
-    }
     if (next.liveSound !== prev.liveSound && this.audio) this.audio.liveSound = next.liveSound;
     if (next.sound !== prev.sound) switchSound(this.audio ?? sharedAudioEngine(), this.store, next.sound);
     if (next.hands !== prev.hands && this.map && !this.clock) {
@@ -512,13 +548,16 @@ export class Game {
     }
   }
 
-  private finish(): void {
+  /** The run is over: the song ended, or (`failed`) survival health ran out. */
+  private finish(failed = false): void {
     const { judge, clock } = this;
-    if (!judge || !clock) return;
+    if (!judge || !clock || this.store.getState().status === 'finished') return;
     clock.pause();
     this.scheduler?.dispose();
     this.scheduler = null;
     this.track?.stop(FINISH_FADE_S);
+    if (failed) this.audio?.accompaniment.stop(); // the song stops where the run failed
+    this.autoPlayer?.releaseAll(this.pressed);
 
     const stats = judge.stats;
     const settings = this.store.getState().settings;
@@ -533,17 +572,19 @@ export class Game {
       skipped: stats.skipped,
       rate: settings.rate,
       hands: settings.hands,
-      practice: this.usedWaitMode,
+      mode: this.runMode,
+      practice: waitsAtChords(this.runMode),
+      failed,
     };
     this.store.setState({ status: 'finished', results });
   }
 
-  /** The song line in the corner of the playfield: title, composer, hands and speed. */
+  /** The song line in the corner of the playfield: title, composer, mode, hands and speed. */
   private publishHud(): void {
     const { map } = this;
     if (!map) return;
-    const { hands, rate, waitMode } = this.store.getState().settings;
-    const mods = [HAND_LABELS[hands], `${Math.round(rate * 100)}%`, ...(waitMode ? ['Wait mode'] : [])].join('  ·  ');
+    const { hands, rate } = this.store.getState().settings;
+    const mods = [MODE_NAMES[this.runMode],HAND_LABELS[hands], `${Math.round(rate * 100)}%`].join('  ·  ');
     this.renderer.setSongHud({ title: map.meta.title, composer: map.meta.composer, mods });
   }
 
@@ -551,6 +592,8 @@ export class Game {
     this.stopPreview();
     this.scheduler?.dispose();
     this.scheduler = null;
+    this.autoPlayer?.releaseAll(this.pressed);
+    this.autoPlayer = null;
     this.track?.stop();
     this.clock = null;
     this.audio?.accompaniment.stop();

@@ -13,6 +13,7 @@ import {
   quantizeNotes,
   resizeNotes,
   setAudioSource,
+  setCover,
   setTempo,
   splitClip,
   stretchClip,
@@ -164,5 +165,24 @@ describe('audio clips', () => {
     expect(left).toMatchObject({ startMs: 0, sourceStartMs: 0, sourceEndMs: 2000 });
     expect(right).toMatchObject({ startMs: 1000, sourceStartMs: 2000, sourceEndMs: 10_000, rate: 2 });
     expect(splitClip(doc, id, 99_000).rightId).toBeNull();
+  });
+});
+
+describe('cover image', () => {
+  const cover = 'data:image/jpeg;base64,/9j/4AAQ';
+
+  it('sets, keeps through the map and removes the cover', () => {
+    const doc = setCover(emptyDoc(), cover);
+    expect(mapFromDoc(doc).meta.cover).toBe(cover);
+    expect(docFromMap(mapFromDoc(doc)).meta.cover).toBe(cover);
+    const removed = setCover(doc, null);
+    expect('cover' in removed.meta).toBe(false);
+  });
+
+  it('returns the same doc when nothing changes', () => {
+    const doc = setCover(emptyDoc(), cover);
+    expect(setCover(doc, cover)).toBe(doc);
+    const none = emptyDoc();
+    expect(setCover(none, null)).toBe(none);
   });
 });

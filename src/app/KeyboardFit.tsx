@@ -30,7 +30,7 @@ export function KeyboardFit({ game }: { game: Game | null }) {
   const partFit = usePartFit();
   const hasPart = useKlavi((s) => !!s.song?.playerRange);
   const bothHands = useKlavi((s) => s.settings.hands === 'both');
-  const waitMode = useKlavi((s) => s.settings.waitMode);
+  const practice = useKlavi((s) => s.settings.mode === 'practice');
   if (!active || !hasPart) return null;
 
   if (!partFit) {
@@ -42,7 +42,7 @@ export function KeyboardFit({ game }: { game: Game | null }) {
   }
 
   const { needed, keyboard, fit } = partFit;
-  const skipNote = waitMode && <p className="hint">Wait mode won't wait for notes your keyboard can't reach.</p>;
+  const skipNote = practice && <p className="hint">Practice won't wait for notes your keyboard can't reach.</p>;
   switch (fit.kind) {
     case 'fits':
       return (

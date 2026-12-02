@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, 
 import type { Game } from '../engine/Game';
 import { isTyping } from '../engine/input/keyboardInput';
 import type { SongRecord } from '../engine/judge/bests';
+import { MODE_NAMES, PLAY_MODES, type PlayMode } from '../engine/judge/modes';
 import { compileMap, type HandSelection } from '../engine/map/compile';
 import { mapFingerprint } from '../engine/map/fingerprint';
 import { estimateDifficulty, type Difficulty } from '../engine/map/songStats';
@@ -12,7 +13,7 @@ import { addSong, ensureSongAudio, libraryStore, removeSong, selectSong, songAud
 import type { AudioFile } from './download';
 import { readSongFile, SONG_FILE_ACCEPT } from './songFiles';
 import { updateSettings } from '../state/store';
-import { Choices, formatDuration, Kbd, Stepper, Switch } from './controls';
+import { Choices, formatDuration, Kbd, Stepper } from './controls';
 import { useBests } from './useBests';
 import { KeyboardFit, useActiveKeyboard } from './KeyboardFit';
 import { rangeName, smallestKeyboardFor } from './music';
@@ -41,6 +42,15 @@ const HANDS: { value: HandSelection; label: string }[] = [
   { value: 'R', label: 'Right' },
   { value: 'both', label: 'Both' },
 ];
+
+const MODES: { value: PlayMode; label: string }[] = PLAY_MODES.map((value) => ({ value, label: MODE_NAMES[value] }));
+
+const MODE_HINTS: Record<PlayMode, string> = {
+  practice: 'Waits at each chord until you play it. For learning, so it never sets a personal best.',
+  normal: 'The song plays on whatever you do. At 100% speed or faster it can set a personal best.',
+  survival: 'Like Normal, with a health bar: misses drain it, good hits refill it, and the run fails when it empties.',
+  auto: 'Klavi plays your part so you can watch and listen. Not scored.',
+};
 
 const LICENSE_LABELS: Record<string, string> = {
   'public-domain': 'Public domain',
@@ -189,6 +199,8 @@ export function SongSelect({ game, onEdit, active }: Props) {
       }}
       onDrop={onDrop}
     >
+      {/* The selected song's cover fills the screen, dim and blurred, like osu's song select. Keyed so a new cover fades in. */}
+      {selected?.map.meta.cover && <div key={`${selected.id}:${selected.map.meta.cover.length}`} className="ss-cover" style={{ backgroundImage: tileFor(selected.id, selected.map.meta.cover) }} />}
       <div className="ss-glow" style={{ backgroundColor: selected ? `hsl(${hueFor(selected.id)} 100% 55%)` : undefined }} />
       <div className="ss-glow ss-glow-2" />
       <div className="neon-floor" />
@@ -252,7 +264,7 @@ export function SongSelect({ game, onEdit, active }: Props) {
               onClick={() => (d === 0 ? undefined : pick(i))}
               onDoubleClick={() => d === 0 && play()}
             >
-              <span className="ss-thumb" style={{ backgroundImage: tileFor(song.id) }} />
+              <span className="ss-thumb" style={{ backgroundImage: tileFor(song.id, song.map.meta.cover) }} />
               <span className="ss-meta">
                 <span className="ss-item-title">{song.map.meta.title}</span>
                 <span className="ss-item-sub">
@@ -346,6 +358,12 @@ function SongDetail({
       <FitLine game={game} />
       <BestLine record={record} />
 
+      <div className="ss-mode">
+        <span className="label-k">Mode</span>
+        <Choices label="Mode" options={MODES} value={settings.mode} onChange={(mode) => updateSettings({ mode })} />
+        <p className="ss-mode-hint">{MODE_HINTS[settings.mode]}</p>
+      </div>
+
       <div className="ss-opts">
         <div className="opt">
           <span className="label-k">Hands</span>
@@ -354,10 +372,6 @@ function SongDetail({
         <div className="opt">
           <span className="label-k">Speed</span>
           <Stepper label="Speed" value={settings.rate} min={0.25} max={1.5} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(rate) => updateSettings({ rate })} />
-        </div>
-        <div className="opt" title="Pauses at each chord until you play it">
-          <span className="label-k">Wait mode</span>
-          <Switch label="Wait mode" checked={settings.waitMode} onChange={(waitMode) => updateSettings({ waitMode })} />
         </div>
       </div>
 
@@ -398,8 +412,8 @@ const timesPlayed = (plays: number) => `played ${plays} time${plays === 1 ? '' :
 
 /**
  * The personal best for the selected hands, or the last practice run when
- * there's no full-speed run yet. Bests come only from 100% speed or faster
- * with wait mode off (see engine/judge/bests.ts).
+ * there's no full-speed run yet. Bests come only from Normal or Survival
+ * runs at 100% speed or faster (see engine/judge/bests.ts).
  */
 function BestLine({ record }: { record: SongRecord | undefined }) {
   const best = record?.best;
@@ -420,11 +434,13 @@ function BestLine({ record }: { record: SongRecord | undefined }) {
   return (
     <div className="ss-best">
       <div>
-        <div className="ss-best-value ss-best-none">{practice ? 'No full-speed run yet' : 'Not played yet'}</div>
+        <div className="ss-best-value ss-best-none">{practice ? 'No full-speed run yet' : record?.plays ? 'No personal best yet' : 'Not played yet'}</div>
         <div className="ss-best-sub">
           {practice
-            ? `Last practice ${percent(practice.accuracy)} at ${Math.round(practice.rate * 100)}%${practice.practice ? ' with wait mode' : ''} · ${timesPlayed(record?.plays ?? 0)}`
-            : 'Play at 100% speed with wait mode off to set a personal best.'}
+            ? `Last practice ${percent(practice.accuracy)} at ${Math.round(practice.rate * 100)}%${practice.practice ? ' in Practice' : ''} · ${timesPlayed(record?.plays ?? 0)}`
+            : record?.plays
+              ? `Play at 100% speed in Normal or Survival to set a personal best · ${timesPlayed(record.plays)}`
+              : 'Play at 100% speed in Normal or Survival to set a personal best.'}
         </div>
       </div>
     </div>

@@ -18,6 +18,8 @@ export interface RunRecord {
   rate: number;
   /** Wait mode was on at some point. */
   practice: boolean;
+  /** A survival run that ran out of health. */
+  failed?: boolean;
   /** When it finished (ms since epoch). */
   at: number;
 }
@@ -33,8 +35,8 @@ export interface SongRecord {
 /** Speeds are steps of 5%, so allow for floating-point error just below 100%. */
 const FULL_SPEED = 1 - 1e-6;
 
-export function countsAsBest(run: Pick<RunRecord, 'rate' | 'practice'>): boolean {
-  return !run.practice && run.rate >= FULL_SPEED;
+export function countsAsBest(run: Pick<RunRecord, 'rate' | 'practice' | 'failed'>): boolean {
+  return !run.practice && !run.failed && run.rate >= FULL_SPEED;
 }
 
 /** Higher accuracy wins, then more points, then a longer combo. A tie isn't a new best. */
@@ -45,9 +47,14 @@ export function isBetterRun(run: RunRecord, than: RunRecord | null): boolean {
   return run.maxCombo > than.maxCombo;
 }
 
-/** The record after one more finished run, and whether that run is a new personal best. */
+/**
+ * The record after one more finished run, and whether that run is a new
+ * personal best. A failed survival run counts as a play only: it's neither a
+ * best nor the "last practice" run.
+ */
 export function applyRun(previous: SongRecord | undefined, run: RunRecord): { record: SongRecord; newBest: boolean } {
   const base: SongRecord = previous ?? { plays: 0, best: null, lastPractice: null };
+  if (run.failed) return { record: { ...base, plays: base.plays + 1 }, newBest: false };
   if (!countsAsBest(run)) return { record: { ...base, plays: base.plays + 1, lastPractice: run }, newBest: false };
   const newBest = isBetterRun(run, base.best);
   return { record: { ...base, plays: base.plays + 1, best: newBest ? run : base.best }, newBest };

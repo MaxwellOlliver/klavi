@@ -321,6 +321,13 @@ export function setMeta(doc: EditorDoc, patch: Partial<EditorDoc['meta']>): Edit
   return { ...doc, meta: { ...doc.meta, ...patch } };
 }
 
+/** Set the cover image (a data URL), or remove it with null. */
+export function setCover(doc: EditorDoc, cover: string | null): EditorDoc {
+  const { cover: current, ...meta } = doc.meta;
+  if ((current ?? null) === cover) return doc;
+  return { ...doc, meta: cover === null ? meta : { ...meta, cover } };
+}
+
 // ── Audio ─────────────────────────────────────────────────────────────
 
 export const clipDurationMs = (c: MapAudioClip): number => (c.sourceEndMs - c.sourceStartMs) / c.rate;

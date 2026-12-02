@@ -6,8 +6,10 @@ import type { KlaviMap } from '../engine/map/types';
 import { editorStore } from '../state/editorStore';
 import { loadMapAudio, mapStore, openMap, saveMap, saveMapAudio } from '../state/mapLibrary';
 import { klaviStore } from '../state/store';
+import { COVER_FILE_ACCEPT, isCoverFile, readCoverImage } from './coverImage';
 import { Icon, ToolButton } from './editorControls';
 import { downloadPackage } from './download';
+import { tileFor } from './tiles';
 import { EditorPanel } from './EditorPanel';
 import { EditorToolbar } from './EditorToolbar';
 import { useEditor } from './useEditor';
@@ -16,14 +18,14 @@ interface Props {
   /** The Studio map to edit. */
   mapId: string;
   /** Play the map in the game, with its decoded recording if it has one. */
-  onPlay: (map: KlaviMap, audio: DecodedAudio | null) => void;
+  onPlay: (map: KlaviMap, audio: DecodedAudio | null, mapId: string) => void;
 }
 
 const SAVE_DELAY_MS = 400;
 
 /**
- * The editor for one Studio map: its header (back to Studio, title, undo,
- * Export, Play it), the toolbar, the piano roll and the panel on the right.
+ * The editor for one Studio map: its header (back to Studio, cover, title,
+ * undo, Export, Play it), the toolbar, the piano roll and the panel on the right.
  * Edits save to the map shortly after they happen, and its audio file with it.
  */
 export function EditorScreen({ mapId, onPlay }: Props) {
@@ -96,6 +98,10 @@ export function EditorScreen({ mapId, onPlay }: Props) {
 
   const openFile = (file: File) => {
     if (!editor) return;
+    if (isCoverFile(file)) {
+      void setCoverFromFile(editor, file);
+      return;
+    }
     const hasNotes = (editorStore.getState().doc?.notes.length ?? 0) > 0;
     if (Editor.isMapFile(file) && hasNotes && !window.confirm(`Replace this map's notes with ${file.name}?`)) return;
     void editor.openFile(file);
@@ -110,7 +116,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
 
   return (
     <div className="editor">
-      <EditorHeader editor={editor} saving={saving} onPlay={() => editor && onPlay(editor.exportMap(), editor.exportAudio())} />
+      <EditorHeader editor={editor} mapId={mapId} saving={saving} onPlay={() => editor && onPlay(editor.exportMap(), editor.exportAudio(), mapId)} />
       <EditorToolbar editor={editor} />
       <div className="editor-body">
         <main
@@ -126,7 +132,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
         >
           <div className="editor-canvas" ref={hostRef} />
           <PianoLoading />
-          {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), a .klavi, a .mid or a .klavi.json</div>}
+          {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), an image for the cover, a .klavi, a .mid or a .klavi.json</div>}
         </main>
         <EditorPanel editor={editor} />
       </div>
@@ -134,7 +140,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
   );
 }
 
-function EditorHeader({ editor, saving, onPlay }: { editor: Editor | null; saving: boolean; onPlay: () => void }) {
+function EditorHeader({ editor, mapId, saving, onPlay }: { editor: Editor | null; mapId: string; saving: boolean; onPlay: () => void }) {
   const title = useEditor((s) => s.doc?.meta.title ?? '');
   const noteCount = useEditor((s) => s.doc?.notes.length ?? 0);
   const canUndo = useEditor((s) => s.canUndo);
@@ -146,6 +152,7 @@ function EditorHeader({ editor, saving, onPlay }: { editor: Editor | null; savin
         <BackIcon />
         Studio
       </button>
+      <CoverButton editor={editor} mapId={mapId} />
       <span className="ed-title">{title || 'Untitled'}</span>
       <span className={`ed-saved ${saving ? 'ed-saving' : ''}`}>{saving ? 'Saving…' : 'Saved'}</span>
       <div className="spacer" />
@@ -170,6 +177,67 @@ function EditorHeader({ editor, saving, onPlay }: { editor: Editor | null; savin
     </header>
   );
 }
+
+/**
+ * The map's cover in the header: click to pick an image (it becomes the
+ * song's thumbnail in Studio and song select), × to remove it. Without one it
+ * shows the map's gradient tile. Dropping an image on the editor works too.
+ */
+function CoverButton({ editor, mapId }: { editor: Editor | null; mapId: string }) {
+  const cover = useEditor((s) => s.doc?.meta.cover);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className={`ed-cover ${cover ? 'ed-cover-set' : ''}`}>
+      <button
+        type="button"
+        className="ed-cover-pick"
+        style={{ backgroundImage: tileFor(mapId, cover) }}
+        onClick={() => inputRef.current?.click()}
+        disabled={!editor}
+        aria-label={cover ? 'Change cover image' : 'Add cover image'}
+        title={cover ? 'Change the cover image' : 'Add a cover image: it shows as the thumbnail in song select and Studio'}
+      >
+        <ImageIcon />
+      </button>
+      {cover && (
+        <button type="button" className="ed-cover-remove" onClick={() => editor?.setCover(null)} aria-label="Remove cover image" title="Remove the cover image">
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="m2 2 6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
+      <input
+        ref={inputRef}
+        type="file"
+        accept={COVER_FILE_ACCEPT}
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = ''; // picking the same file again still counts
+          if (file && editor) void setCoverFromFile(editor, file);
+        }}
+      />
+    </div>
+  );
+}
+
+/** Shrink an image file into the map's cover, or say why it can't be one. */
+async function setCoverFromFile(editor: Editor, file: File): Promise<void> {
+  try {
+    editor.setCover(await readCoverImage(file));
+  } catch (err) {
+    editorStore.setState({ error: `Couldn't use ${file.name} as the cover: ${err instanceof Error ? err.message : String(err)}` });
+  }
+}
+
+const ImageIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m21 16-5-5-8 8" />
+  </svg>
+);
 
 function PianoLoading() {
   const piano = useEditor((s) => s.piano);

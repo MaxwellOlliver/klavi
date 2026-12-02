@@ -6,6 +6,7 @@ import type { KlaviMap } from '../engine/map/types';
 import { parseKlaviMap } from '../engine/map/validate';
 import { prefixRange, withStore } from './db';
 import type { StoredAudio } from './editorDraft';
+import { mapStore } from './mapLibrary';
 
 /**
  * The songs song select lists: the ones that ship with Klavi, the ones the
@@ -27,6 +28,8 @@ export interface LibrarySong {
    * (ensureSongAudio). Absent until then, or when the song has none.
    */
   audio?: DecodedAudio | null;
+  /** For the song Studio's Play it sent: the Studio map it is, so later saves of that map reach it. */
+  studioMapId?: string;
 }
 
 export interface LibraryState {
@@ -173,11 +176,28 @@ export async function removeSong(id: string): Promise<void> {
   }
 }
 
-/** The map Studio's "Play it" sends: listed first and selected, until Studio sends another. */
-export function setStudioSong(map: KlaviMap, audio: DecodedAudio | null): void {
-  const song: LibrarySong = { id: STUDIO_ID, map, origin: 'studio', addedAt: Date.now(), audio };
+/**
+ * The map Studio's "Play it" sends: listed first and selected, until Studio
+ * sends another. It keeps following that Studio map (see below), so edits
+ * made after Play it, a new cover say, show up here too.
+ */
+export function setStudioSong(map: KlaviMap, audio: DecodedAudio | null, mapId: string | null = null): void {
+  const song: LibrarySong = { id: STUDIO_ID, map, origin: 'studio', addedAt: Date.now(), audio, ...(mapId ? { studioMapId: mapId } : {}) };
   libraryStore.setState((s) => ({ songs: [song, ...s.songs.filter((x) => x.origin !== 'studio')], selectedId: STUDIO_ID }));
 }
+
+// Each save of the Studio map behind the "From Studio" song updates the song. Its decoded
+// recording stays while the map still plays the same file; song select reloads the new map
+// (it only shows while nothing runs, so this never changes a song mid-run).
+mapStore.subscribe((state, prev) => {
+  if (state.maps === prev.maps) return;
+  const studio = libraryStore.getState().songs.find((s) => s.origin === 'studio');
+  const entry = studio?.studioMapId ? state.maps.find((m) => m.id === studio.studioMapId) : undefined;
+  if (!studio || !entry || entry.map === studio.map) return;
+  const audio = studio.audio && studio.audio.fileName === entry.map.audio?.fileName ? studio.audio : null;
+  const updated: LibrarySong = { ...studio, map: entry.map, audio };
+  libraryStore.setState((s) => ({ songs: s.songs.map((x) => (x.id === studio.id ? updated : x)) }));
+});
 
 function toSong(value: unknown): LibrarySong[] {
   const v = value as Partial<{ id: string; map: unknown; addedAt: number }> | null;
