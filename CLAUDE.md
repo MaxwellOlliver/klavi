@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Klavi is a browser rhythm game for MIDI pianos: notes fall onto a keyboard and the player plays them. It is piano-faithful (every chart note is a real pitch). The current code is the **phase 1 spike**: MIDI in → falling notes → judge, plus wait mode. It also has a map editor (the **Create** tab, `src/engine/editor/`). README.md lists what is deliberately not built yet (calibration, note-off judging, soundfonts, `AudioTrackClock`, song library). Don't add those as a side effect of other work.
+Klavi is a browser rhythm game for MIDI pianos: notes fall onto a keyboard and the player plays them. It is piano-faithful (every chart note is a real pitch). The current code is the **phase 1 spike**: MIDI in → falling notes → judge, plus wait mode. It also has a map editor (the **Studio** tab, `src/engine/editor/`) and a song select screen over a small song library. README.md lists what is deliberately not built yet (calibration, note-off judging, soundfonts, `AudioTrackClock`, covers, profiles). Don't add those as a side effect of other work.
 
 ## Commands
 
@@ -23,7 +23,7 @@ There is no linter. `tsc` is strict, with `noUnusedLocals`, `noUnusedParameters`
 
 Vitest runs in the `node` environment and only picks up `src/**/*.test.ts`. Tests cover the pure engine logic (clock, judge, scheduler, map compile/import, tempo, keyboard layout, MIDI parsing). There are no DOM, React or Pixi tests.
 
-Running the app needs Chrome or Edge (Web MIDI needs a secure context, and `localhost` counts). The piano samples stream from `smpldsnds.github.io` on the first Start, so audio needs network access. Without a MIDI device, the computer keyboard maps `A W S E D …` to C4 and up.
+Running the app needs Chrome or Edge (Web MIDI needs a secure context, and `localhost` counts). Instrument samples stream from `smpldsnds.github.io` (grand and electric pianos) or `gleitz.github.io` (General MIDI soundfonts) on the first Start or when a sound is chosen, so audio needs network access. Without a MIDI device, the computer keyboard maps `A W S E D …` to C4 and up.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ Three layers, with strict dependency direction `app → state → engine` (the e
 
 - `src/engine/`: framework-free TypeScript, no React imports. `Game.ts` is the composition root: it owns the renderer, audio, inputs, clock, judge and scheduler, and exposes imperative methods (`loadMap`, `start`, `pause`, `resume`, `stop`, `destroy`).
 - `src/state/store.ts`: one **vanilla** zustand store. The engine writes to it with `store.setState`. React reads it through `useKlavi(selector)`. Settings changes reach the engine through `store.subscribe` → `Game.applySettings`. `updateSettings` persists to localStorage (`klavi.settings.v1`) and merges stored values over `DEFAULT_SETTINGS` on load, so adding a setting is safe.
-- `src/app/`: React shell (sidebar, overlays, results). `GameStage` mounts one `Game` into a div. It guards against StrictMode's double effect with a `disposed` flag, so keep that pattern if you touch mounting.
+- `src/app/`: React shell. `App` has the top bar (Play / Studio, settings gear) and shows one screen. `GameStage` mounts one `Game` into a div. It guards against StrictMode's double effect with a `disposed` flag, so keep that pattern if you touch mounting. Over the canvas it shows `SongSelect` while nothing runs (`empty`/`ready`/`error`), then `PauseMenu`, `Results` or the loading notice. While a run is on (`playing`/`paused`/`finished`/`loading-audio`) the top bar hides and the game fills the window. `SettingsScreen` (the gear) holds the MIDI keyboard, sound, input offset and note fall time.
 
 ### Data pipeline
 
@@ -66,9 +66,10 @@ Wait mode places a **barrier** on the clock at the next unplayed chord (`judge.n
 
 Invariants to keep:
 
-- After moving the barrier, call `scheduler.pump()`.
-- After a pause, resume or rate change, call `scheduler.resync()` and then `pump()`. `Game.syncBarrier` and `Game.applySettings` do this.
+- After moving the barrier, call `scheduler.pump()` and `track.hold(barrier)`.
+- After a pause, resume or rate change, call `scheduler.resync()` and then `pump()`, and restart the recording (`Game.scheduleTrack`; `track.stop()` on pause). `Game.syncBarrier` and `Game.applySettings` do this.
 - In wait mode, playing the pending chord early scores Meh.
+- The song's recording can't freeze, so it **stops at the barrier** (decided with the user): `AudioTrackPlayer.hold` moves each clip's stop to the barrier with a short fade. If the chord is played before the barrier, the stop just moves on and the recording plays on untouched. If the transport froze there, a fresh node picks up from the barrier once it moves.
 - If wait mode was on at any point in a run, the results are marked `practice`.
 
 ### Keyboard range
@@ -76,7 +77,7 @@ Invariants to keep:
 Web MIDI can't report how many keys a keyboard has, so the player measures it:
 
 - **Device identity.** MIDI events carry `device`, a `deviceKey(name, manufacturer)` string. It deliberately isn't the port id, which isn't guaranteed stable between sessions.
-- **Setup.** `range/RangeSetup.ts` is the lowest-key → highest-key → review state machine. `Game` opens it by itself (`firstTime`) when an unmeasured device is connected and nothing is playing. It also opens from the sidebar or the ready card.
+- **Setup.** `range/RangeSetup.ts` is the lowest-key → highest-key → review state machine. `Game` opens it by itself (`firstTime`) when an unmeasured device is connected and nothing is playing. It also opens from the settings screen or song select's keyboard-fit line.
 - **Saved profiles.** Ranges are persisted in `store.keyboards` (`klavi.keyboards.v1`). `range: null` means the player skipped measuring that device.
 - **Octave shift.** Octave buttons and transpose change which notes a keyboard sends, so `Game.trackDevice` infers a per-session `octaveShift` from notes outside the measured range (`followOctaveShift`). The shift is not persisted.
 - **Checking a song.** Songs are checked with `fitRange(song.playerRange, measured + shift)`. `playerRange` covers only the notes the player plays, so accompaniment doesn't count.
@@ -90,18 +91,38 @@ Web MIDI can't report how many keys a keyboard has, so the player measures it:
 - **React never renders during play.** The game loop is Pixi's ticker (`Game.tick`).
 - Score, combo and judgments are drawn in the canvas. Never push per-frame data into the store.
 - `Renderer` is allocation-free per frame. It reuses one `FrameState` object and pooled `NineSliceSprite`s, and rebuilds HUD text only when `judge.version` changes. Keep new per-frame code allocation-free.
+- The neon look is baked. Note textures (body, rim, and a glow in a `NOTE_PAD` margin, used as nine-slices), the hit line, the beams and the gradients are drawn once on canvases at startup. The grid floor, top bars and lane guides are rebuilt only on relayout.
+- Pressed keys take the colour of the hand whose note they just hit (`keyColor`, set in `flashJudgment`); other presses are violet.
+- The song line at the top left changes only through `setSongHud` (run start, or a speed or wait-mode change).
+- `Renderer.create` waits briefly for the Orbitron and Outfit web fonts (linked in `index.html`), because canvas text made before its font loads stays in the fallback font.
+- `Game.setRendering(false)` stops the ticker while song select covers the canvas.
 
-### Map editor (Create tab)
+### Song select and the library
 
-`App` shows either Play (`GameStage`) or Create (`EditorScreen`), never both: each mounts its own `MidiInput` and `KeyboardInput`, and two `MidiInput`s would steal each other's `onmidimessage`. Both use `sharedAudioEngine()`, so the piano loads once and `Game.destroy` only silences it.
+- `state/songLibrary.ts` is a second vanilla store with the bundled songs, the songs the player imported (`.mid` or `.klavi.json`, kept in IndexedDB under `song:` keys through `state/db.ts`, which Studio's maps share), and the map Studio's **Play it** sent (`setStudioSong`, this session only). The selection persists in `klavi.selected.v1`.
+- The selected song is the loaded song. `SongSelect` calls `game.loadMap` when the selection changes, so keyboard fit and note counts come from the normal `song` state. Song select only shows when nothing runs, so this never interrupts a run.
+- Previews: `Game.startPreview()` plays the whole chart through `audio.accompaniment` on its own `TransportClock`, from `previewStartMs` (just before the first note). It starts only after the player picks a song themselves (audio needs a gesture) and loads the sound quietly if needed. `stopPlayback`, `loadMap` and the range setup all stop it. `previewing` in the store drives the "Now previewing" label.
+- Difficulty is `estimateDifficulty` (notes per second of the player part, 1–5). It's an estimate for browsing, not a game rule.
+- Personal bests: `state/bests.ts` (`bestsStore`, localStorage `klavi.bests.v1`) subscribes to `klaviStore` and records every run that reaches `finished`, keyed by `recordKey(song.fingerprint, hands)`. The rules are pure, in `engine/judge/bests.ts` (`applyRun`, `countsAsBest`, `isBetterRun`). `Game.publishSong` adds `song.fingerprint` (`mapFingerprint`: notes, hands and tempo only, so renaming keeps a best and editing notes resets it). `lastRun` tells the results screen whether the run was a new best. The engine knows nothing about bests.
+
+### Map editor (Studio tab)
+
+`App` shows either Play (`GameStage`) or Studio, never both: each mounts its own `MidiInput` and `KeyboardInput`, and two `MidiInput`s would steal each other's `onmidimessage`. Both use `sharedAudioEngine()`, so the piano loads once and `Game.destroy` only silences it.
+
+- Studio is `StudioLibrary` (the map tiles) until a map is open, then `EditorScreen` for it (keyed by map id, so switching maps remounts the editor). The editor has its own header, so the top bar hides.
+- `state/mapLibrary.ts` (`mapStore`) keeps the maps in IndexedDB: `map:<id>` holds `{ id, map, createdAt, updatedAt }` and `map-audio:<id>` the audio file, since maps don't contain it. The open map persists in `klavi.studio.open.v1`, so a reload comes back to it. On first load an empty library takes in the old single draft (`state/editorDraft.ts`, now read-only) and clears it.
+- `EditorScreen` saves the doc to its map 400 ms after each edit, and only when the map's JSON actually changed, so opening a map doesn't bump its "edited" time. The audio file is saved when the track's source changes.
+- **Edit in Studio** (song select) copies the song into a new map; it never replaces another map.
 
 - `Editor.ts` is the editor's composition root (like `Game`). It writes coarse state to `editorStore` (a second vanilla store, prefs persisted to `klavi.editor.v1`). The playhead goes straight to the DOM through `onPosition`, not the store.
 - **The doc is immutable** (`doc.ts`): every edit returns a new `EditorDoc`, and `History` keeps snapshots. Drags call `history.begin()`, `preview()` on each move, then `end()`, so a gesture is one undo step. Call `Editor.changed()` after any doc or selection change. It re-derives the `TempoMap`/`MeterGrid`, syncs playback (`AccompanimentScheduler.replaceNotes`, metronome resync, clip reschedule) and publishes.
+- **Two cursors**: `startMs` (start marker, set from the ruler) is where play and record begin; `playheadMs` (play cursor) follows the clock and returns to `startMs` on `stop()`. `pauseHere()` moves the start marker instead. Edits "at the cursor" (paste, split) use `cursorMs()`.
 - **Notes are in ticks, audio clips in ms.** Changing the tempo moves notes with the grid and leaves the audio alone, on purpose.
 - Recording follows the game's timing rules: note times come from `clock.fromPerfTime(event.perfMs) - inputOffsetMs`. The take stays outside the doc until recording stops, then lands as one undo step, selected.
 - Clip speed changes keep the pitch: `AudioSource.bufferFor(rate)` renders a stretched copy in `stretch.worker.ts` (`timeStretch.ts`, WSOLA) and returns null until it's ready.
 - In the editor, Space is play/pause (`KeyboardInput`'s `spaceSustains = false`). Shortcuts avoid the QWERTY-piano letters (A–', Z, X).
-- The draft persists in `state/editorDraft.ts`: the map in localStorage, the audio blob in IndexedDB. Exported maps carry an optional `audio` field (clip layout and file name, not the audio itself).
+- Exported maps (**Export**, or the ⋯ menu in the library) carry an optional `audio` field (clip layout and file name, not the audio itself).
+- **Play it** hands the game the decoded file too, since maps don't contain it: `Editor.exportAudio()` → `App` → `setStudioSong` → song select → `Game.loadMap(map, audio)`. The game makes its own `AudioSource` (with its own `Stretcher`) and plays the clips with the same `AudioTrackPlayer`, at `clip.rate × settings.rate`. Copies are rendered at speeds rounded to 0.001, and `clipPlayback` makes up the rest with the node's `playbackRate`, so long songs don't drift. `track.check()` runs from `Game.tick` (it looks every 250 ms) and restarts a clip that is more than 40 ms off the transport, because a stall of the AudioContext clock would otherwise leave the recording behind for good. `Game.start` waits for the copy at the current speed (status `loading-audio` with `preparingSong`).
 
 ### Testability pattern
 
@@ -111,7 +132,7 @@ Engine classes take narrowed interfaces and injectable time so tests can fake th
 - `AccompanimentScheduler(clock, notes, instrument: ScheduledInstrument)`
 - `parseMidiMessage(data, perfMs)` as a pure function
 
-`AudioEngine` creates the `AudioContext` and must be created or resumed from a user gesture (`Game.enableAudio()` is called from Start). One sampled piano plays both live notes and accompaniment. Accompaniment notes are tagged with a stopId so they can be cut without touching live notes.
+`AudioEngine` creates the `AudioContext` and must be created or resumed from a user gesture (`Game.enableAudio()` is called from Start). One instrument, the sound chosen in `settings.sound` (catalog in `audio/sounds.ts`), plays both live notes and accompaniment. `AudioEngine.setSound()` + `load()` switch it without going silent: the old instrument plays until the new one is ready, and a later choice overtakes one still loading. Both screens call `switchSound()` when the setting changes. Accompaniment notes are tagged with a stopId so they can be cut without touching live notes.
 
 ## Decided game rules
 
@@ -122,4 +143,5 @@ These are settled product decisions. Don't change them without asking:
 - **Wrong notes:** not penalised, only counted as `extraNotes`.
 - **Accuracy:** points ÷ (judged × 300).
 - **Grades:** SS = 100%, S ≥ 95% with no misses, A ≥ 90%, B ≥ 80%, C ≥ 70%, otherwise D.
+- **Personal bests:** only runs at 100% speed or faster with wait mode off the whole run can set one. Each song keeps a best per hand choice (Left, Right, Both). Higher accuracy wins, then points, then max combo; a tie isn't a new best. Slower and wait-mode runs still count as plays and are shown as the last practice run.
 - **Keyboard size:** the minimum supported keyboard is 49 keys, with no octave folding. The rendered keyboard is the chart's range widened to whole octaves, clamped to A0–C8 (MIDI 21–108).

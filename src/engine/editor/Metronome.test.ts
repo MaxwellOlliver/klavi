@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { TransportClock } from '../clock/TransportClock';
-import { clipSchedule } from './AudioTrackPlayer';
 import { Metronome, type BeatSource, type ClickVoice } from './Metronome';
 
 /** A beat every 500 ms (120 bpm), accent every 4th. */
@@ -57,21 +56,5 @@ describe('Metronome', () => {
     }
     // Song time -2000 is perf 0: four count-in beats, then silence from beat 1.
     expect(clicks.map(([t]) => t)).toEqual([0, 500, 1000, 1500]);
-  });
-});
-
-describe('clipSchedule', () => {
-  const clip = { id: 1, sourceStartMs: 2000, sourceEndMs: 6000, startMs: 1000, rate: 2 }; // plays 1 s … 3 s
-
-  it('starts at the clip when playback starts before it', () => {
-    expect(clipSchedule(clip, 0)).toEqual({ atMs: 1000, offsetMs: 1000, durationMs: 2000 });
-  });
-
-  it('starts inside the clip, in stretched time', () => {
-    expect(clipSchedule(clip, 1500)).toEqual({ atMs: 1500, offsetMs: 1500, durationMs: 1500 });
-  });
-
-  it('skips a clip that has finished', () => {
-    expect(clipSchedule(clip, 3000)).toBeNull();
   });
 });

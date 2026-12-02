@@ -1,7 +1,8 @@
 import type { AudioStatus, EditorPrefs, EditorStore, TransportState } from '../../state/editorStore';
 import type { KlaviStore } from '../../state/store';
 import { AccompanimentScheduler, type TimedNote } from '../audio/AccompanimentScheduler';
-import { sharedAudioEngine, type AudioEngine } from '../audio/AudioEngine';
+import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from '../audio/AudioEngine';
+import { switchSound } from '../audio/switchSound';
 import { TransportClock } from '../clock/TransportClock';
 import { isTyping, KeyboardInput } from '../input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from '../input/midiInput';
@@ -11,7 +12,7 @@ import { TempoMap } from '../map/tempo';
 import type { Hand, KlaviMap, MeterPoint, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
-import { AudioSource, decodeAudioFile, Stretcher } from './AudioSource';
+import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './AudioSource';
 import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
@@ -46,6 +47,7 @@ import {
   trimClipEnd,
   trimClipStart,
   updateNotes,
+  type AudioTrack,
   type EditorDoc,
   type EditorNote,
   type NewNote,
@@ -83,6 +85,7 @@ const MAP_FILE = /\.json$/i;
 /** Velocity of notes placed with the mouse. */
 const PLACED_VELOCITY = 90;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const trackGain = (track: AudioTrack) => (track.muted ? 0 : track.gain);
 
 /**
  * The map editor: a piano roll over the song's tempo grid, with an audio
@@ -106,6 +109,9 @@ export class Editor {
 
   private selected = new Set<number>();
   private selectedClipId: number | null = null;
+  /** The start marker: where playback and recording begin (Reaper's edit cursor). */
+  private startMs = 0;
+  /** The play cursor: the current time while playing; sits on the start marker while stopped. */
   private playheadMs = 0;
   private transport: TransportState = 'stopped';
   private recording: Recording | null = null;
@@ -157,6 +163,7 @@ export class Editor {
       take: [],
       nowTick: 0,
       playheadMs: 0,
+      startMs: 0,
       transport: 'stopped',
       pressed: this.pressed,
       hoverNote: null,
@@ -185,9 +192,16 @@ export class Editor {
     this.keyboard.attach(window);
     void this.connectMidi();
 
-    this.unsubscribe = store.subscribe((s, prev) => {
+    const unsubscribePrefs = store.subscribe((s, prev) => {
       if (s.prefs !== prev.prefs) this.applyPrefs(s.prefs, prev.prefs);
     });
+    const unsubscribeSound = klavi.subscribe((s, prev) => {
+      if (s.settings.sound !== prev.settings.sound) switchSound(sharedAudioEngine(), klavi, s.settings.sound);
+    });
+    this.unsubscribe = () => {
+      unsubscribePrefs();
+      unsubscribeSound();
+    };
     this.changed();
   }
 
@@ -211,6 +225,11 @@ export class Editor {
 
   exportMap(): KlaviMap {
     return mapFromDoc(this.history.present);
+  }
+
+  /** The song's decoded audio, for playing the map in the game; null without a loaded track. */
+  exportAudio(): DecodedAudio | null {
+    return this.history.present.audio ? (this.currentSource()?.decoded ?? null) : null;
   }
 
   /** The audio file a track plays, for saving the draft. */
@@ -276,16 +295,17 @@ export class Editor {
 
   // ── Transport ──────────────────────────────────────────────────────
 
+  /** Space: play from the start marker, or stop (the play cursor goes back to the start marker). */
   togglePlay(): void {
-    if (this.clock || this.starting) this.pause();
+    if (this.clock || this.starting) this.stop();
     else void this.play();
   }
 
-  async play(fromMs = this.playheadMs): Promise<void> {
+  async play(fromMs = this.startMs): Promise<void> {
     if (this.clock || this.starting) return;
     this.starting = true;
     const audio = await this.enableAudio();
-    const cancelled = !this.starting; // pause() while the piano was loading
+    const cancelled = !this.starting; // stop() while the piano was loading
     this.starting = false;
     if (!audio || cancelled || this.destroyed || this.clock) {
       this.recording = null;
@@ -306,72 +326,87 @@ export class Editor {
     clock.play();
     this.scheduler.start();
     this.metronome.start();
-    this.trackPlayer.schedule(clock, this.history.present.audio, this.currentSource());
+    this.scheduleTrack(clock, this.history.present.audio);
     this.synced = this.history.present;
     this.setTransport(this.recording ? (fromMs < this.recording.fromMs ? 'count-in' : 'recording') : 'playing');
     this.requestDraw();
   }
 
-  /** Stop where we are (Space). A recording in progress is kept. */
-  pause(): void {
+  /**
+   * Stop playback or recording (a take in progress is kept). The play cursor
+   * goes back to the start marker, ready for another take, like Reaper.
+   */
+  stop(): void {
     this.starting = false;
     const clock = this.clock;
     if (!clock) {
       this.recording = null;
       return;
     }
-    const now = clock.nowMs();
-    if (this.recording) this.finishRecording(now);
+    if (this.recording) this.finishRecording(clock.nowMs());
     this.scheduler?.dispose();
     this.metronome?.dispose();
     this.trackPlayer?.stop();
     this.scheduler = null;
     this.metronome = null;
     this.clock = null;
-    this.playheadMs = Math.max(0, now);
+    this.playheadMs = this.startMs;
+    this.view.vp.follow(this.startMs); // bring the start marker back into view
     this.setTransport('stopped');
     this.emitPosition();
     this.requestDraw();
   }
 
-  /** Move the playhead. While playing, playback continues from there. */
-  seek(ms: number): void {
-    const target = Math.max(0, ms);
+  /** Shift+Space: stop where we are and move the start marker there, so Play continues from it. */
+  pauseHere(): void {
+    const at = this.clock ? Math.max(0, this.clock.nowMs()) : null;
+    this.stop();
+    if (at !== null) this.setStart(at);
+  }
+
+  /**
+   * Move the start marker (click or drag on the ruler). While playing,
+   * playback jumps there; while recording, the take carries on and the
+   * marker only says where the next one starts.
+   */
+  setStart(ms: number): void {
+    this.startMs = Math.max(0, ms);
     if (this.clock && !this.recording) {
-      this.pause();
-      this.playheadMs = target;
+      this.stop();
       void this.play();
     } else if (!this.clock) {
-      this.playheadMs = target;
+      this.playheadMs = this.startMs;
     }
     this.emitPosition();
     this.requestDraw();
   }
 
+  /** Home: start marker back to the beginning of the song. */
   toStart(): void {
-    this.seek(0);
+    this.setStart(0);
     this.view.vp.scrollMs = -200;
     this.view.vp.clamp();
   }
 
   /**
-   * Record from the playhead (R). With count-in on, playback starts a bar
-   * early with the metronome forced on. Pressing again stops and keeps the take.
+   * Record from the start marker (R). With count-in on, playback starts a bar
+   * early with the metronome forced on. Pressing again stops, keeps the take
+   * and sends the play cursor back to the start marker.
    */
   async toggleRecord(): Promise<void> {
     if (this.recording) {
-      this.pause();
+      this.stop();
       return;
     }
-    if (this.clock) this.pause();
+    if (this.clock) this.stop();
     if (this.prefs.mode !== 'record') this.setPrefs({ mode: 'record' });
-    const fromMs = this.playheadMs;
+    const fromMs = this.startMs;
     const countInMs = this.prefs.countIn ? this.barLengthBefore(fromMs) : 0;
     this.recording = { fromMs, take: [], open: new Map() };
     await this.play(fromMs - countInMs);
   }
 
-  /** Call `listener` with the playhead whenever it moves (every frame while playing). */
+  /** Call `listener` with the play cursor whenever it moves (every frame while playing). */
   onPosition(listener: PositionListener | null): void {
     this.positionListener = listener;
     this.emitPosition();
@@ -436,10 +471,10 @@ export class Editor {
     this.deleteSelection();
   }
 
-  /** Paste at the playhead. */
+  /** Paste at the cursor (the start marker, or the play cursor while playing). */
   paste(): void {
     if (this.clipboard.length === 0) return;
-    const at = this.snapTick(this.tempo.msToTick(this.playheadMs), 'round', false);
+    const at = this.snapTick(this.tempo.msToTick(this.cursorMs()), 'round', false);
     const { doc, ids } = pasteNotes(this.history.present, this.clipboard, Math.max(0, at));
     this.selected = new Set(ids);
     this.commit(doc);
@@ -462,12 +497,12 @@ export class Editor {
     this.commit(doc);
   }
 
-  /** Arrow keys: move the selection by grid steps and semitones (or the playhead, with nothing selected). */
+  /** Arrow keys: move the selection by grid steps and semitones (or the start marker, with nothing selected). */
   nudge(steps: number, semitones: number): void {
     const doc = this.history.present;
     const step = this.stepTicks() || stepTicks(doc.ppq, 16);
     if (this.selected.size === 0) {
-      if (steps !== 0) this.seek(this.tempo.tickToMs(this.snapTick(this.tempo.msToTick(this.playheadMs) + steps * step, 'round', false)));
+      if (steps !== 0) this.setStart(this.tempo.tickToMs(this.snapTick(this.tempo.msToTick(this.startMs) + steps * step, 'round', false)));
       return;
     }
     const next = moveNotes(doc, this.selected, steps * step, semitones);
@@ -519,12 +554,13 @@ export class Editor {
     this.commit(setClipOut(this.history.present, id, sourceMs), 'clip-out');
   }
 
-  /** Cut the clip under the playhead in two (B). */
+  /** Cut the clip under the cursor in two (B). */
   splitClipAtPlayhead(): void {
     const doc = this.history.present;
-    const clip = clipAt(doc, this.playheadMs, this.selectedClipId);
+    const at = this.cursorMs();
+    const clip = clipAt(doc, at, this.selectedClipId);
     if (!clip) return;
-    const { doc: next, rightId } = splitClip(doc, clip.id, this.playheadMs);
+    const { doc: next, rightId } = splitClip(doc, clip.id, at);
     if (rightId === null) return;
     this.selectedClipId = rightId;
     this.selected = new Set();
@@ -542,7 +578,7 @@ export class Editor {
 
   destroy(): void {
     this.destroyed = true;
-    this.pause();
+    this.stop();
     this.unsubscribe();
     const canvas = this.view.canvas;
     canvas.removeEventListener('pointerdown', this.onPointerDown);
@@ -567,10 +603,12 @@ export class Editor {
 
   // ── Audio and MIDI ─────────────────────────────────────────────────
 
-  /** Unlock audio and load the piano. Call from a click or key press. */
+  /** Unlock audio and load the chosen sound. Call from a click or key press. */
   async enableAudio(): Promise<AudioEngine | null> {
     const audio = sharedAudioEngine();
-    audio.liveSound = this.klavi.getState().settings.liveSound;
+    const { liveSound, sound } = this.klavi.getState().settings;
+    audio.liveSound = liveSound;
+    audio.setSound(sound);
     await audio.resume();
     if (!audio.isLoaded) {
       this.store.setState({ piano: { loading: true, loaded: 0, total: 0 } });
@@ -611,19 +649,21 @@ export class Editor {
   };
 
   private readonly handleInput = (event: InputEvent): void => {
+    // The sound may have been loaded by the sound picker or the game, not by a click here.
+    const audio = this.audio ?? existingAudioEngine();
     switch (event.kind) {
       case 'noteon':
         this.pressed.add(event.note);
-        this.audio?.noteOn(event.note, event.velocity);
+        audio?.noteOn(event.note, event.velocity);
         this.recordNoteOn(event.note, event.velocity, event.perfMs);
         break;
       case 'noteoff':
         this.pressed.delete(event.note);
-        this.audio?.noteOff(event.note);
+        audio?.noteOff(event.note);
         this.recordNoteOff(event.note, event.perfMs);
         break;
       case 'sustain':
-        this.audio?.setSustain(event.down);
+        audio?.setSustain(event.down);
         break;
     }
     this.requestDraw();
@@ -676,7 +716,7 @@ export class Editor {
 
   private onStretched(source: AudioSource, error?: string): void {
     if (error) this.audioError = `Couldn't change the speed: ${error}`;
-    if (this.clock && source === this.currentSource()) this.trackPlayer?.schedule(this.clock, this.history.present.audio, source);
+    if (this.clock && source === this.currentSource()) this.trackPlayer?.hold(); // start the clips that were waiting for this speed
     this.publish();
     this.requestDraw();
   }
@@ -871,7 +911,7 @@ export class Editor {
     this.gesture = null;
     if (this.view.canvas.hasPointerCapture(e.pointerId)) this.view.canvas.releasePointerCapture(e.pointerId);
     if (g.kind === 'seek') {
-      if (g.pendingMs !== null) this.seek(g.pendingMs);
+      if (g.pendingMs !== null) this.setStart(g.pendingMs);
     } else if (g.kind === 'move' && !g.moved && g.collapseOnClick) {
       this.selected = new Set([g.anchor.id]); // a click on a selected note selects just it
     }
@@ -913,11 +953,11 @@ export class Editor {
     this.requestDraw();
   };
 
-  /** While dragging on the ruler: move the playhead now when stopped, or once released when playing. */
+  /** While dragging on the ruler: move the start marker now when stopped, or once released when playing. */
   private seekGesture(ms: number): void {
     const g = this.gesture;
     if (this.clock && g?.kind === 'seek') g.pendingMs = ms;
-    else this.seek(ms);
+    else this.setStart(ms);
   }
 
   private updateHover(x: number, y: number, e: MouseEvent): void {
@@ -961,7 +1001,8 @@ export class Editor {
       switch (e.code) {
         case 'Space':
           if (e.repeat) return true;
-          if (this.recording) this.pause();
+          if (e.shiftKey) this.pauseHere();
+          else if (this.recording) this.stop();
           else this.togglePlay();
           return true;
         case 'KeyR':
@@ -1026,7 +1067,7 @@ export class Editor {
           return true;
         case 'Escape':
           if (this.gesture) this.onPointerCancel();
-          else if (this.clock) this.pause();
+          else if (this.clock) this.stop();
           else this.clearSelection();
           return true;
         case 'Equal':
@@ -1051,7 +1092,7 @@ export class Editor {
   };
 
   private readonly onVisibility = (): void => {
-    if (document.hidden) this.pause();
+    if (document.hidden) this.stop();
   };
 
   // ── Internals ──────────────────────────────────────────────────────
@@ -1068,16 +1109,17 @@ export class Editor {
     if (this.metronome) this.metronome.enabled = next.metronome;
     if (this.click) this.click.volume = next.metronomeVolume;
     if (next.hearNotes !== prev.hearNotes) this.scheduler?.replaceNotes(this.timedNotes());
-    if (next.mode !== prev.mode && this.recording) this.pause();
+    if (next.mode !== prev.mode && this.recording) this.stop();
     this.ghost = null;
     this.requestDraw();
   }
 
   private loadDoc(doc: EditorDoc): void {
-    this.pause();
+    this.stop();
     this.history.reset(doc);
     this.selected = new Set();
     this.selectedClipId = null;
+    this.startMs = 0;
     this.playheadMs = 0;
     this.audioError = null;
     this.store.setState({ error: null });
@@ -1141,8 +1183,8 @@ export class Editor {
     if (prev.tempo !== doc.tempo || prev.meters !== doc.meters) this.metronome?.resync();
     if (prev.audio !== doc.audio) {
       const sameClips = prev.audio?.clips === doc.audio?.clips && prev.audio?.sourceId === doc.audio?.sourceId;
-      if (sameClips && doc.audio) this.trackPlayer?.setMix(doc.audio);
-      else this.trackPlayer?.schedule(clock, doc.audio, source);
+      if (sameClips && doc.audio) this.trackPlayer?.setGain(trackGain(doc.audio));
+      else this.scheduleTrack(clock, doc.audio);
     }
   }
 
@@ -1203,6 +1245,7 @@ export class Editor {
       if (this.recording && this.transport === 'count-in' && now >= this.recording.fromMs) this.setTransport('recording');
       if (this.gesture?.kind !== 'seek') this.view.vp.follow(Math.max(0, now));
       this.emitPosition();
+      this.trackPlayer?.check();
     }
 
     const s = this.state;
@@ -1216,6 +1259,7 @@ export class Editor {
     s.take = this.recording?.take ?? [];
     s.nowTick = this.tempo.msToTick(this.playheadMs);
     s.playheadMs = this.playheadMs;
+    s.startMs = this.startMs;
     s.transport = this.transport;
     s.hoverNote = this.hoverNote;
     s.ghost = this.ghost;
@@ -1227,6 +1271,18 @@ export class Editor {
 
     if (clock) this.requestDraw();
   };
+
+  /** Play the track's clips from the clock's position. */
+  private scheduleTrack(clock: TransportClock, track: AudioTrack | null): void {
+    if (!this.trackPlayer) return;
+    if (track) this.trackPlayer.setGain(trackGain(track));
+    this.trackPlayer.schedule(clock, track?.clips ?? [], track ? this.currentSource() : null);
+  }
+
+  /** Where edits at "the cursor" happen: the play cursor while playing, else the start marker. */
+  private cursorMs(): number {
+    return this.clock ? Math.max(0, this.playheadMs) : this.startMs;
+  }
 
   private currentSource(): AudioSource | null {
     const track = this.history.present.audio;

@@ -2,18 +2,19 @@ import { useEffect, useRef } from 'react';
 import type { Editor } from '../engine/editor/Editor';
 import { SNAP_CHOICES, type SnapDivision } from '../engine/editor/grid';
 import { updateEditorPrefs, type EditorMode, type HandChoice } from '../state/editorStore';
+import { Choices } from './controls';
 import { formatTime, ToolButton } from './editorControls';
 import { useEditor } from './useEditor';
 
-const MODES: { value: EditorMode; label: string; hint: string }[] = [
-  { value: 'record', label: 'Record', hint: 'Play along and your notes are recorded where you play them' },
-  { value: 'place', label: 'Place', hint: 'Click notes onto the grid' },
+const MODES: { value: EditorMode; label: string }[] = [
+  { value: 'record', label: 'Record' },
+  { value: 'place', label: 'Place' },
 ];
 
-const HANDS: { value: HandChoice; label: string; hint: string }[] = [
-  { value: 'auto', label: 'Auto', hint: 'New notes from middle C up go to the right hand, below it to the left' },
-  { value: 'L', label: 'L', hint: 'New notes go to the left hand' },
-  { value: 'R', label: 'R', hint: 'New notes go to the right hand' },
+const HANDS: { value: HandChoice; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'L', label: 'L' },
+  { value: 'R', label: 'R' },
 ];
 
 const LENGTHS: { value: SnapDivision; label: string }[] = [
@@ -24,8 +25,6 @@ const LENGTHS: { value: SnapDivision; label: string }[] = [
 export function EditorToolbar({ editor }: { editor: Editor | null }) {
   const prefs = useEditor((s) => s.prefs);
   const transport = useEditor((s) => s.transport);
-  const canUndo = useEditor((s) => s.canUndo);
-  const canRedo = useEditor((s) => s.canRedo);
   const barRef = useRef<HTMLSpanElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
 
@@ -44,42 +43,31 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
 
   return (
     <div className="ed-toolbar" role="toolbar" aria-label="Editor">
-      <div className="segmented ed-modes" role="radiogroup" aria-label="Mode">
-        {MODES.map((m) => (
-          <button
-            key={m.value}
-            type="button"
-            role="radio"
-            aria-checked={prefs.mode === m.value}
-            className={`segment ${prefs.mode === m.value ? 'segment-on' : ''} ed-mode-${m.value}`}
-            title={m.hint}
-            onClick={() => updateEditorPrefs({ mode: m.value })}
-          >
-            {m.label}
-          </button>
-        ))}
+      <div title={prefs.mode === 'record' ? 'Play along and your notes are recorded where you play them' : 'Click notes onto the grid'}>
+        <Choices label="Mode" options={MODES} value={prefs.mode} onChange={(mode) => updateEditorPrefs({ mode })} />
       </div>
 
       <div className="ed-group">
-        <ToolButton icon="start" label="Back to the start (Home)" onClick={() => editor?.toStart()} disabled={!editor} />
+        <ToolButton icon="start" label="Start marker to the beginning (Home)" onClick={() => editor?.toStart()} disabled={!editor} />
         <ToolButton
-          icon={playing && !recording ? 'pause' : 'play'}
-          label={playing ? 'Pause (Space)' : 'Play from the playhead (Space)'}
-          onClick={() => (recording ? editor?.pause() : editor?.togglePlay())}
+          icon={playing ? 'stop' : 'play'}
+          label={playing ? 'Stop and go back to the start marker (Space). Shift+Space pauses here.' : 'Play from the start marker (Space)'}
+          onClick={() => (playing ? editor?.stop() : editor?.togglePlay())}
           disabled={!editor}
           className="tool-play"
         />
-        <ToolButton
-          icon="record"
-          label={recording ? 'Stop recording (R)' : 'Record from the playhead (R)'}
-          onClick={() => void editor?.toggleRecord()}
+        <button
+          type="button"
+          className={`rec-btn ${recording ? 'rec-on' : ''}`}
+          title={recording ? 'Stop recording and go back to the start marker (R)' : 'Record from the start marker (R)'}
+          aria-pressed={recording}
           disabled={!editor}
-          pressed={recording}
-          className="tool-record"
+          onClick={() => void editor?.toggleRecord()}
         >
-          <span className="tool-text">{transport === 'count-in' ? 'Count-in…' : recording ? 'Stop' : 'Rec'}</span>
-        </ToolButton>
-        <div className="ed-position" aria-label="Playhead position">
+          <i aria-hidden="true" />
+          {transport === 'count-in' ? 'Count-in…' : recording ? 'Stop' : 'Rec'}
+        </button>
+        <div className="ed-position" aria-label="Play cursor position">
           <span ref={barRef} className="ed-bar">
             1.1
           </span>
@@ -90,16 +78,11 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
       </div>
 
       <div className="ed-group">
-        <ToolButton
-          icon="metronome"
-          label={`Metronome ${prefs.metronome ? 'on' : 'off'} (M)`}
-          onClick={() => updateEditorPrefs({ metronome: !prefs.metronome })}
-          pressed={prefs.metronome}
-        />
+        <ToolButton icon="metronome" label={`Metronome ${prefs.metronome ? 'on' : 'off'} (M)`} onClick={() => updateEditorPrefs({ metronome: !prefs.metronome })} pressed={prefs.metronome} />
         {prefs.mode === 'record' && (
           <button
             type="button"
-            className={`tool tool-text-only ${prefs.countIn ? 'tool-on' : ''}`}
+            className={`tool-word ${prefs.countIn ? 'tool-word-on' : ''}`}
             aria-pressed={prefs.countIn}
             title="Play one bar of clicks before recording starts"
             onClick={() => updateEditorPrefs({ countIn: !prefs.countIn })}
@@ -110,7 +93,7 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
       </div>
 
       <label className="ed-select">
-        <span>Grid</span>
+        <span className="label-k">Grid</span>
         <select value={prefs.snap} onChange={(e) => updateEditorPrefs({ snap: Number(e.target.value) as SnapDivision })}>
           {SNAP_CHOICES.map((c) => (
             <option key={c.value} value={c.value}>
@@ -122,7 +105,7 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
 
       {prefs.mode === 'place' && (
         <label className="ed-select">
-          <span>Length</span>
+          <span className="label-k">Length</span>
           <select value={prefs.noteLength} onChange={(e) => updateEditorPrefs({ noteLength: Number(e.target.value) as SnapDivision })}>
             {LENGTHS.map((c) => (
               <option key={c.value} value={c.value}>
@@ -133,31 +116,13 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
         </label>
       )}
 
-      <div className="ed-hand">
-        <span className="ed-label">Hand</span>
-        <div className="segmented" role="radiogroup" aria-label="Hand for new notes">
-          {HANDS.map((h) => (
-            <button
-              key={h.value}
-              type="button"
-              role="radio"
-              aria-checked={prefs.hand === h.value}
-              className={`segment ${prefs.hand === h.value ? 'segment-on' : ''} segment-${h.value === 'auto' ? 'both' : h.value}`}
-              title={h.hint}
-              onClick={() => updateEditorPrefs({ hand: h.value })}
-            >
-              {h.label}
-            </button>
-          ))}
-        </div>
+      <div className="ed-select" title="Which hand new notes go to. Auto: from middle C up to the right hand, below it to the left.">
+        <span className="label-k">Hand</span>
+        <Choices label="Hand for new notes" options={HANDS} value={prefs.hand} onChange={(hand) => updateEditorPrefs({ hand })} />
       </div>
 
-      <div className="topbar-spacer" />
+      <div className="spacer" />
 
-      <div className="ed-group">
-        <ToolButton icon="undo" label="Undo (Ctrl+Z)" onClick={() => editor?.undo()} disabled={!canUndo} />
-        <ToolButton icon="redo" label="Redo (Ctrl+Shift+Z)" onClick={() => editor?.redo()} disabled={!canRedo} />
-      </div>
       <div className="ed-group">
         <ToolButton icon="zoomOut" label="Zoom out (−)" onClick={() => editor?.zoom(0.8)} disabled={!editor} />
         <ToolButton icon="zoomIn" label="Zoom in (+)" onClick={() => editor?.zoom(1.25)} disabled={!editor} />

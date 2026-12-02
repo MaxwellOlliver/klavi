@@ -27,7 +27,10 @@ export interface ViewState {
   take: readonly TakeNote[];
   /** Where held take notes currently end. */
   nowTick: number;
+  /** Play cursor: the current time (drawn only while playing). */
   playheadMs: number;
+  /** Start marker: where playback and recording begin (always drawn). */
+  startMs: number;
   transport: TransportState;
   /** Keys held on the MIDI or computer keyboard. */
   pressed: ReadonlySet<number>;
@@ -51,44 +54,51 @@ export interface ClipHit {
   edge: 'body' | 'start' | 'end';
 }
 
+/** Klavi's neon palette on black: cyan and pink are the hands, violet marks the start marker and selections. */
 const C = {
-  bg: '#0b0d14',
-  rowWhite: '#121623',
-  rowBlack: '#0d1019',
-  octave: '#232a3b',
-  hoverRow: 'rgba(148, 163, 184, 0.07)',
-  pressedRow: 'rgba(56, 189, 248, 0.10)',
-  bar: '#3a425a',
-  beat: '#252b3c',
-  sub: '#181c28',
-  ruler: '#0e111b',
-  rulerText: '#8b93a7',
-  rulerLine: '#222838',
-  audioBg: '#0e111b',
-  clip: '#1a2030',
-  clipSelected: '#232c42',
-  clipBorder: '#2f3649',
-  wave: '#7c8aa5',
-  waveSelected: '#c4cee0',
-  keyWhite: '#d5dae6',
-  keyBlack: '#1a1f2c',
-  keyLine: '#9aa3b8',
-  keyLabel: '#4b5368',
-  keyPressed: '#38bdf8',
-  playhead: '#fde68a',
-  recording: '#f87171',
-  right: '#38bdf8',
-  left: '#f472b6',
-  other: '#7c8598',
-  take: '#f87171',
-  marqueeFill: 'rgba(56, 189, 248, 0.12)',
-  marqueeLine: 'rgba(56, 189, 248, 0.8)',
-  text: '#e6e9f2',
-  faint: '#5d6579',
-  missing: '#f8717133',
+  bg: '#05050c',
+  rowWhite: '#0b0b17',
+  rowBlack: '#06060d',
+  octave: 'rgba(139, 92, 255, 0.26)',
+  hoverRow: 'rgba(185, 164, 255, 0.06)',
+  pressedRow: 'rgba(139, 92, 255, 0.14)',
+  bar: 'rgba(255, 255, 255, 0.14)',
+  beat: 'rgba(255, 255, 255, 0.055)',
+  sub: 'rgba(255, 255, 255, 0.025)',
+  ruler: '#080812',
+  rulerText: '#7a7aa3',
+  rulerLine: 'rgba(255, 255, 255, 0.07)',
+  audioBg: '#080812',
+  clip: 'rgba(139, 92, 255, 0.15)',
+  clipSelected: 'rgba(139, 92, 255, 0.28)',
+  clipBorder: 'rgba(185, 164, 255, 0.35)',
+  wave: 'rgba(190, 170, 255, 0.7)',
+  waveSelected: '#e6deff',
+  audioBar: 'rgba(185, 164, 255, 0.45)',
+  audioBeat: 'rgba(185, 164, 255, 0.16)',
+  keyWhite: '#262640',
+  keyBlack: '#050508',
+  keyLine: '#12121c',
+  keyLabel: '#8a8ab0',
+  keyPressed: '#8b5cff',
+  playhead: '#8b5cff',
+  cursor: '#ffffff',
+  recording: '#ff5470',
+  right: '#22e8ff',
+  left: '#ff2bd6',
+  noHand: '#8b5cff',
+  other: '#5a5a7a',
+  take: '#ff5470',
+  noteEdge: 'rgba(255, 255, 255, 0.4)',
+  noteText: '#05050c',
+  marqueeFill: 'rgba(139, 92, 255, 0.12)',
+  marqueeLine: 'rgba(185, 164, 255, 0.85)',
+  text: '#e9e9f5',
+  faint: '#7a7aa3',
+  missing: 'rgba(255, 77, 109, 0.2)',
 } as const;
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT = 'Outfit, system-ui, -apple-system, "Segoe UI", sans-serif';
 const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const noteName = (n: number) => `${NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
 /** Pixels at a clip's ends that trim (or, with Alt, stretch) instead of moving it. */
@@ -187,7 +197,7 @@ export class EditorView {
     this.drawAudioBeats(s, t0, t1);
     this.drawRuler(s, t0, t1);
     this.drawKeys(s);
-    this.drawPlayhead(s);
+    this.drawCursors(s);
     this.drawMarquee(s);
   }
 
@@ -271,14 +281,24 @@ export class EditorView {
       ctx.beginPath();
       ctx.roundRect(x0, y, w, h, Math.min(3, h / 3));
       ctx.fill();
+      // A lit top edge, like the falling notes.
+      ctx.fillStyle = C.noteEdge;
+      ctx.fillRect(x0 + 1.5, y + 0.5, Math.max(1, w - 3), 1);
       ctx.globalAlpha = 1;
       if (selected) {
+        // Only selected notes glow: shadows are slow, and selections are small.
+        ctx.save();
+        ctx.shadowColor = '#ffffff';
+        ctx.shadowBlur = 8;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(x0, y, w, h, Math.min(3, h / 3));
         ctx.stroke();
+        ctx.restore();
       }
       if (showNames && w > 26) {
-        ctx.fillStyle = '#0b0d14';
+        ctx.fillStyle = C.noteText;
         ctx.fillText(noteName(n.note), x0 + 4, y + h / 2 + 0.5);
       }
     }
@@ -415,7 +435,7 @@ export class EditorView {
     this.clipTo(KEYS_WIDTH, RULER_HEIGHT, vp.width - KEYS_WIDTH, AUDIO_HEIGHT - 1);
     s.grid.forEachLine(t0, t1, 0, (tick, kind) => {
       if (kind !== 'bar' && beatPx < 10) return;
-      ctx.fillStyle = kind === 'bar' ? 'rgba(253, 230, 138, 0.45)' : 'rgba(253, 230, 138, 0.18)';
+      ctx.fillStyle = kind === 'bar' ? C.audioBar : C.audioBeat;
       ctx.fillRect(Math.round(vp.xOf(s.tempo.tickToMs(tick))), RULER_HEIGHT, 1, AUDIO_HEIGHT - 1);
     });
     ctx.restore();
@@ -509,13 +529,37 @@ export class EditorView {
     ctx.restore();
   }
 
-  private drawPlayhead(s: ViewState): void {
+  /**
+   * Two cursors, like Reaper: the start marker (violet, flag at the top of
+   * the ruler) where playback and recording begin, and while playing the play
+   * cursor (white, red when recording) with a triangle at the bottom of the ruler.
+   */
+  private drawCursors(s: ViewState): void {
     const { ctx, vp } = this;
+    const playing = s.transport !== 'stopped';
+
+    const sx = Math.round(vp.xOf(s.startMs)) + 0.5;
+    if (sx >= KEYS_WIDTH && sx <= vp.width) {
+      ctx.globalAlpha = playing ? 0.65 : 1;
+      ctx.fillStyle = C.playhead;
+      ctx.fillRect(sx - 0.5, 0, 1, vp.height);
+      // Flag hanging from the top of the ruler.
+      ctx.beginPath();
+      ctx.moveTo(sx - 0.5, 1);
+      ctx.lineTo(sx + 8, 1);
+      ctx.lineTo(sx + 8, 8);
+      ctx.lineTo(sx + 3, 11);
+      ctx.lineTo(sx - 0.5, 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    if (!playing) return;
     const x = Math.round(vp.xOf(s.playheadMs)) + 0.5;
     if (x < KEYS_WIDTH || x > vp.width) return;
-    const color = s.transport === 'recording' || s.transport === 'count-in' ? C.recording : C.playhead;
-    ctx.fillStyle = color;
-    ctx.fillRect(x - 0.5, RULER_HEIGHT, 1.5, vp.height - RULER_HEIGHT);
+    ctx.fillStyle = s.transport === 'recording' || s.transport === 'count-in' ? C.recording : C.cursor;
+    ctx.fillRect(x - 0.75, RULER_HEIGHT, 1.5, vp.height - RULER_HEIGHT);
     ctx.beginPath();
     ctx.moveTo(x - 6, RULER_HEIGHT - 9);
     ctx.lineTo(x + 6, RULER_HEIGHT - 9);
@@ -553,7 +597,7 @@ export class EditorView {
     this.colorsFor = doc.parts;
     this.colors.clear();
     for (const p of doc.parts) {
-      this.colors.set(p.id, p.defaultRole !== 'player' ? C.other : p.hand === 'L' ? C.left : p.hand === 'R' ? C.right : '#a78bfa');
+      this.colors.set(p.id, p.defaultRole !== 'player' ? C.other : p.hand === 'L' ? C.left : p.hand === 'R' ? C.right : C.noHand);
     }
   }
 

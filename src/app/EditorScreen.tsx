@@ -1,64 +1,83 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Editor } from '../engine/editor/Editor';
 import { mapFromDoc } from '../engine/editor/doc';
+import type { DecodedAudio } from '../engine/editor/AudioSource';
 import type { KlaviMap } from '../engine/map/types';
-import { loadDraftAudio, loadDraftMap, saveDraftAudio, saveDraftMap } from '../state/editorDraft';
 import { editorStore } from '../state/editorStore';
+import { loadMapAudio, mapStore, openMap, saveMap, saveMapAudio } from '../state/mapLibrary';
 import { klaviStore } from '../state/store';
-import { EditorSidebar } from './EditorSidebar';
+import { Icon, ToolButton } from './editorControls';
+import { downloadMap } from './download';
+import { EditorPanel } from './EditorPanel';
 import { EditorToolbar } from './EditorToolbar';
 import { useEditor } from './useEditor';
 
 interface Props {
-  /** A song to open instead of the saved draft (from "Edit in Create"). */
-  initialMap: KlaviMap | null;
-  /** Play the map in the game. */
-  onPlay: (map: KlaviMap) => void;
+  /** The Studio map to edit. */
+  mapId: string;
+  /** Play the map in the game, with its decoded recording if it has one. */
+  onPlay: (map: KlaviMap, audio: DecodedAudio | null) => void;
 }
 
-const DRAFT_SAVE_MS = 400;
+const SAVE_DELAY_MS = 400;
 
-export function EditorScreen({ initialMap, onPlay }: Props) {
+/**
+ * The editor for one Studio map: its header (back to Studio, title, undo,
+ * Export, Play it), the toolbar, the piano roll and the panel on the right.
+ * Edits save to the map shortly after they happen, and its audio file with it.
+ */
+export function EditorScreen({ mapId, onPlay }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const initialRef = useRef(initialMap);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Mount the editor once (StrictMode mounts twice in development; each mount cleans up after itself).
+  // Mount the editor once per map (StrictMode mounts twice in development; each mount cleans up after itself).
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
     const created = new Editor(host, editorStore, klaviStore);
 
-    const start = initialRef.current ?? loadDraftMap();
-    if (start) created.loadMap(start);
-    const wantedAudio = start?.audio?.fileName;
+    const entry = mapStore.getState().maps.find((m) => m.id === mapId);
+    if (entry) created.loadMap(entry.map);
+    else created.newDoc();
+    const wantedAudio = entry?.map.audio?.fileName;
     if (wantedAudio) {
-      void loadDraftAudio().then((file) => {
+      void loadMapAudio(mapId).then((file) => {
         if (!disposed && file && file.name === wantedAudio) void created.loadAudio(file.blob, file.name);
       });
     }
 
-    // Keep the draft: the map shortly after each edit, the audio file when it changes.
+    // Save the map shortly after each edit (not when opening it changed nothing), and the audio file when it changes.
+    let lastSaved = entry ? JSON.stringify(entry.map) : '';
     let timer: ReturnType<typeof setTimeout> | undefined;
     let savedSource = editorStore.getState().doc?.audio?.sourceId ?? null;
     const flush = () => {
       clearTimeout(timer);
       timer = undefined;
       const doc = editorStore.getState().doc;
-      if (doc) saveDraftMap(mapFromDoc(doc));
+      if (doc) {
+        const map = mapFromDoc(doc);
+        const json = JSON.stringify(map);
+        if (json !== lastSaved) {
+          lastSaved = json;
+          void saveMap(mapId, map);
+        }
+      }
+      if (!disposed) setSaving(false);
     };
     const unsubscribe = editorStore.subscribe((s, prev) => {
       if (!s.doc || s.doc === prev.doc) return;
+      setSaving(true);
       clearTimeout(timer);
-      timer = setTimeout(flush, DRAFT_SAVE_MS);
+      timer = setTimeout(flush, SAVE_DELAY_MS);
       const sourceId = s.doc.audio?.sourceId ?? null;
       if (sourceId !== savedSource) {
         const file = sourceId === null ? null : created.audioFile(sourceId);
         if (sourceId === null || file) {
           savedSource = sourceId;
-          void saveDraftAudio(file);
+          void saveMapAudio(mapId, file);
         }
       }
     });
@@ -66,20 +85,19 @@ export function EditorScreen({ initialMap, onPlay }: Props) {
     setEditor(created);
 
     return () => {
+      if (timer !== undefined) flush();
       disposed = true;
       unsubscribe();
       window.removeEventListener('pagehide', flush);
-      if (timer !== undefined) flush();
       created.destroy();
       setEditor(null);
     };
-  }, []);
-
-  const hasNotes = () => (editorStore.getState().doc?.notes.length ?? 0) > 0;
+  }, [mapId]);
 
   const openFile = (file: File) => {
     if (!editor) return;
-    if (Editor.isMapFile(file) && hasNotes() && !window.confirm(`Open ${file.name}? It replaces the song you're editing.`)) return;
+    const hasNotes = (editorStore.getState().doc?.notes.length ?? 0) > 0;
+    if (Editor.isMapFile(file) && hasNotes && !window.confirm(`Replace this map's notes with ${file.name}?`)) return;
     void editor.openFile(file);
   };
 
@@ -90,47 +108,57 @@ export function EditorScreen({ initialMap, onPlay }: Props) {
     if (file) openFile(file);
   };
 
-  const save = () => {
-    if (!editor) return;
-    const map = editor.exportMap();
-    const blob = new Blob([JSON.stringify(map, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${slug(map.meta.title)}.klavi.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  return (
+    <div className="editor">
+      <EditorHeader editor={editor} saving={saving} onPlay={() => editor && onPlay(editor.exportMap(), editor.exportAudio())} />
+      <EditorToolbar editor={editor} />
+      <div className="editor-body">
+        <main
+          className="editor-main"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+          }}
+          onDrop={onDrop}
+        >
+          <div className="editor-canvas" ref={hostRef} />
+          <PianoLoading />
+          {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), a .mid or a .klavi.json</div>}
+        </main>
+        <EditorPanel editor={editor} />
+      </div>
+    </div>
+  );
+}
+
+function EditorHeader({ editor, saving, onPlay }: { editor: Editor | null; saving: boolean; onPlay: () => void }) {
+  const title = useEditor((s) => s.doc?.meta.title ?? '');
+  const noteCount = useEditor((s) => s.doc?.notes.length ?? 0);
+  const canUndo = useEditor((s) => s.canUndo);
+  const canRedo = useEditor((s) => s.canRedo);
 
   return (
-    <div className="layout">
-      <EditorSidebar
-        editor={editor}
-        onPlay={() => editor && onPlay(editor.exportMap())}
-        onSave={save}
-        onOpen={openFile}
-        onNew={() => {
-          if (hasNotes() && !window.confirm('Start a new song? The one you are editing is replaced (save it first to keep it).')) return;
-          editor?.newDoc();
-        }}
-      />
-      <main
-        className="editor-main"
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-        }}
-        onDrop={onDrop}
-      >
-        <EditorToolbar editor={editor} />
-        <div className="editor-canvas" ref={hostRef} />
-        <PianoLoading />
-        {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), a .mid or a .klavi.json</div>}
-      </main>
-    </div>
+    <header className="ed-head">
+      <button className="ed-back" onClick={() => openMap(null)}>
+        <BackIcon />
+        Studio
+      </button>
+      <span className="ed-title">{title || 'Untitled'}</span>
+      <span className={`ed-saved ${saving ? 'ed-saving' : ''}`}>{saving ? 'Saving…' : 'Saved'}</span>
+      <div className="spacer" />
+      <ToolButton icon="undo" label="Undo (Ctrl+Z)" onClick={() => editor?.undo()} disabled={!canUndo} />
+      <ToolButton icon="redo" label="Redo (Ctrl+Shift+Z)" onClick={() => editor?.redo()} disabled={!canRedo} />
+      <button className="btn-soft" onClick={() => editor && downloadMap(editor.exportMap())} disabled={!editor} title="Download the map as a .klavi.json file">
+        Export
+      </button>
+      <button className="btn-cta" onClick={onPlay} disabled={!editor || noteCount === 0} title={noteCount === 0 ? 'Add some notes first' : 'Play this map in the game'}>
+        <Icon name="play" />
+        Play it
+      </button>
+    </header>
   );
 }
 
@@ -139,19 +167,13 @@ function PianoLoading() {
   if (!piano.loading) return null;
   return (
     <div className="ed-toast" role="status">
-      Loading piano{piano.total ? ` · ${piano.loaded} / ${piano.total}` : '…'}
+      Loading sound{piano.total ? ` · ${piano.loaded} / ${piano.total}` : '…'}
     </div>
   );
 }
 
-function slug(title: string): string {
-  return (
-    title
-      .normalize('NFKD')
-      .replace(/[^\w\s-]/g, '')
-      .trim()
-      .replace(/\s+/g, '-')
-      .toLowerCase()
-      .slice(0, 60) || 'untitled'
-  );
-}
+const BackIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m15 6-6 6 6 6" />
+  </svg>
+);

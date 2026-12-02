@@ -1,19 +1,24 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { DecodedAudio } from '../engine/editor/AudioSource';
 import type { Game } from '../engine/Game';
 import type { KlaviMap } from '../engine/map/types';
-import { draftHasNotes } from '../state/editorDraft';
+import { createMap, loadMaps, openMap } from '../state/mapLibrary';
+import { loadLibrary, setStudioSong } from '../state/songLibrary';
 import { EditorScreen } from './EditorScreen';
 import { GameStage } from './GameStage';
-import { Sidebar } from './Sidebar';
+import { SettingsScreen } from './SettingsScreen';
+import { StudioLibrary } from './StudioLibrary';
 import { useKlavi } from './useKlavi';
+import { useMaps } from './useMaps';
 
-type Screen = 'play' | 'create';
+type Screen = 'play' | 'studio';
 
 const SCREEN_KEY = 'klavi.screen.v1';
 
 function loadScreen(): Screen {
   try {
-    return globalThis.localStorage?.getItem(SCREEN_KEY) === 'create' ? 'create' : 'play';
+    const stored = globalThis.localStorage?.getItem(SCREEN_KEY);
+    return stored === 'studio' || stored === 'create' ? 'studio' : 'play'; // 'create' was Studio's old name
   } catch {
     return 'play';
   }
@@ -22,17 +27,28 @@ function loadScreen(): Screen {
 export function App() {
   const [game, setGame] = useState<Game | null>(null);
   const [screen, setScreenState] = useState<Screen>(loadScreen);
-  /** The song the game shows when it mounts (kept across visits to Create). */
-  const [playMap, setPlayMap] = useState<KlaviMap | null>(null);
-  /** A song to open in the editor instead of its draft. */
-  const [editMap, setEditMap] = useState<KlaviMap | null>(null);
-  const song = useKlavi((s) => s.song);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // While a song runs (or its sound loads) the game takes the whole window.
+  const inRun = useKlavi((s) => s.status === 'playing' || s.status === 'paused' || s.status === 'finished' || s.status === 'loading-audio');
+  const settingUp = useKlavi((s) => s.rangeSetup !== null);
+  const mapsLoaded = useMaps((s) => s.loaded);
+  const openId = useMaps((s) => s.openId);
+  const editing = screen === 'studio' && mapsLoaded && openId !== null;
+  // The editor has its own header, and a running song takes the whole window: no top bar then.
+  const fullScreen = (screen === 'play' && inRun) || editing;
+
+  useEffect(() => {
+    void loadLibrary();
+    void loadMaps();
+  }, []);
+  // Measuring a keyboard happens on the Play screen: get settings out of its way.
+  useEffect(() => {
+    if (settingUp) setSettingsOpen(false);
+  }, [settingUp]);
 
   const setScreen = useCallback(
     (next: Screen) => {
       if (next === screen) return;
-      if (screen === 'play' && game) setPlayMap(game.currentMap); // come back to the same song
-      if (next === 'play') setEditMap(null);
       setScreenState(next);
       try {
         globalThis.localStorage?.setItem(SCREEN_KEY, next);
@@ -40,55 +56,56 @@ export function App() {
         // fine: starts on Play next time
       }
     },
-    [screen, game],
+    [screen],
   );
 
-  const editSong = (map: KlaviMap) => {
-    if (draftHasNotes() && !window.confirm(`Open “${map.meta.title}” in Create? It replaces the song you were editing there.`)) return;
-    setEditMap(map);
-    setScreen('create');
+  /** "Edit in Studio": a copy of the song becomes a new map, opened in the editor. */
+  const editSong = async (map: KlaviMap) => {
+    const entry = await createMap(map);
+    openMap(entry.id);
+    setScreen('studio');
   };
 
-  const playSong = (map: KlaviMap) => {
-    setPlayMap(map);
+  const playSong = (map: KlaviMap, audio: DecodedAudio | null) => {
+    setStudioSong(map, audio);
     setScreen('play');
   };
 
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          klavi
-        </div>
-        <nav className="tabs" role="tablist" aria-label="Screens">
-          {(['play', 'create'] as const).map((s) => (
-            <button key={s} role="tab" aria-selected={screen === s} className={`tab ${screen === s ? 'tab-on' : ''}`} onClick={() => setScreen(s)}>
-              {s === 'play' ? 'Play' : 'Create'}
-            </button>
-          ))}
-        </nav>
-        {screen === 'play' && song && (
-          <div className="now-playing">
-            <span className="now-title">{song.title}</span>
-            {song.composer && <span className="now-composer">{song.composer}</span>}
-          </div>
-        )}
-        <div className="topbar-spacer" />
-        <span className="build-tag">spike · phase 1</span>
-      </header>
-      {screen === 'play' ? (
-        <div className="layout">
-          <Sidebar game={game} onEdit={editSong} />
-          <GameStage game={game} onGame={setGame} initialMap={playMap} />
-        </div>
-      ) : (
-        <EditorScreen initialMap={editMap} onPlay={playSong} />
+    <div className={`app app-${screen}`}>
+      {!fullScreen && (
+        <header className="topbar">
+          <div className="logo">KLAVI</div>
+          <nav className="nav" role="tablist" aria-label="Screens">
+            {(['play', 'studio'] as const).map((s) => (
+              <button key={s} role="tab" aria-selected={screen === s} className={`nav-item ${screen === s ? 'nav-item-on' : ''}`} onClick={() => setScreen(s)}>
+                {s === 'play' ? 'Play' : 'Studio'}
+              </button>
+            ))}
+          </nav>
+          <div className="spacer" />
+          <button className="icon-btn" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}>
+            <GearIcon />
+          </button>
+        </header>
       )}
+      {screen === 'play' ? (
+        <GameStage game={game} onGame={setGame} onEdit={(map) => void editSong(map)} covered={settingsOpen} />
+      ) : editing ? (
+        <EditorScreen key={openId} mapId={openId} onPlay={playSong} />
+      ) : (
+        <StudioLibrary />
+      )}
+      {settingsOpen && <SettingsScreen game={screen === 'play' ? game : null} onClose={closeSettings} />}
     </div>
   );
 }
+
+const GearIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </svg>
+);

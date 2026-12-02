@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
+import { Application, CanvasSource, Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
 import type { CompiledChart, PlayNote } from '../map/compile';
 import type { JudgeEvent, Judgment, JudgeStats } from '../judge/Judge';
 import type { KeyRange } from '../range/keyRange';
@@ -19,43 +19,71 @@ export interface FrameState {
   waiting: boolean;
 }
 
+/** What the HUD shows about the song: set when a run starts or its settings change, never per frame. */
+export interface SongHud {
+  title: string;
+  composer?: string;
+  /** Hands, speed and wait mode, e.g. "Right hand · 75%". */
+  mods: string;
+}
+
 const COLORS = {
-  background: 0x0b0d14,
-  laneGuide: 0x1a1f2e,
-  hitLine: 0xe2e8f0,
-  right: 0x38bdf8,
-  left: 0xf472b6,
-  noHand: 0xa78bfa,
-  accompaniment: 0x4b5368,
-  missed: 0x2a2f3d,
-  whiteKey: 0xe8ebf3,
-  blackKey: 0x161a24,
-  pressedWhite: 0x7dd3fc,
-  pressedBlack: 0x0ea5e9,
-  hint: 0xfde68a,
-  soundingWhite: 0xb8c0d4,
-  soundingBlack: 0x3b4254,
+  background: 0x020206,
+  right: 0x22e8ff,
+  left: 0xff2bd6,
+  noHand: 0x8b5cff,
+  /** Pressed keys that didn't hit a note. */
+  extraPress: 0xb9a4ff,
+  whiteKey: 0x24243a,
+  blackKey: 0x06060c,
+  blackRim: 0x34345a,
+  keyGap: 0x3a3a5c,
+  hint: 0xffe27a,
+  soundingWhite: 0x3a3a5a,
+  soundingBlack: 0x1e1e34,
   /** Keys shown for the part that the player's keyboard doesn't have. */
-  offWhite: 0x454c5e,
-  offBlack: 0x0f121a,
-  offLane: 0xf87171,
+  offWhite: 0x121220,
+  offBlack: 0x030305,
+  offLane: 0xff4d6d,
+  lane: 0x8b5cff,
+  gridAcross: 0xff2bd6,
+  gridDepth: 0x8b5cff,
+  eq: 0xff2bd6,
+  progress: 0x8b5cff,
+  muted: 0x7a7aa3,
 } as const;
 
-const JUDGMENT_STYLE: Record<Judgment, { label: string; color: number }> = {
-  perfect: { label: 'PERFECT', color: 0x7dd3fc },
-  great: { label: 'GREAT', color: 0x86efac },
-  good: { label: 'GOOD', color: 0xfde68a },
-  meh: { label: 'MEH', color: 0xfdba74 },
-  miss: { label: 'MISS', color: 0xf87171 },
+/** CSS colours for the textures drawn once on a canvas. */
+const NOTE_LOOKS = {
+  right: { fill: '#22e8ff', rim: '#b6faff', glow: 0.8 },
+  left: { fill: '#ff2bd6', rim: '#ffc4f4', glow: 0.8 },
+  noHand: { fill: '#8b5cff', rim: '#d6c8ff', glow: 0.8 },
+  accompaniment: { fill: '#5a5a7a', rim: '#8a8aa8', glow: 0 },
+  missed: { fill: '#2a2a3d', rim: '#3c3c55', glow: 0 },
+} as const;
+type NoteLook = keyof typeof NOTE_LOOKS;
+
+const JUDGMENT_STYLE: Record<Judgment, { label: string; fill: string; glow: string }> = {
+  perfect: { label: 'PERFECT', fill: '#eaffff', glow: '#22e8ff' },
+  great: { label: 'GREAT', fill: '#ddffea', glow: '#3dff9a' },
+  good: { label: 'GOOD', fill: '#fff6cc', glow: '#ffd23d' },
+  meh: { label: 'MEH', fill: '#ffe2cc', glow: '#ff8a3d' },
+  miss: { label: 'MISS', fill: '#ffd6de', glow: '#ff3d6e' },
 };
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT_DISPLAY = 'Orbitron, "Segoe UI", system-ui, sans-serif';
+const FONT_UI = 'Outfit, "Segoe UI", system-ui, sans-serif';
 /** Judgment labels are rendered once at this size and scaled to fit the keys. */
 const LABEL_FONT_SIZE = 24;
 /** Labels beyond this many on screen at once reuse the oldest. */
 const MAX_POPUPS = 24;
 /** Notes stay drawn this long after their start has passed the hit line (song ms). */
 const TRAIL_MS = 150;
+/** Room around a note's body for its glow, baked into the note textures. */
+const NOTE_PAD = 10;
+const NOTE_RADIUS = 6;
+/** Canvas textures are drawn at twice their size so they stay sharp on high-density screens. */
+const TEXTURE_RESOLUTION = 2;
 
 /** A judgment label thrown up from the key it judged. */
 interface Popup extends PopupSlot {
@@ -68,24 +96,50 @@ interface Popup extends PopupSlot {
   miss: boolean;
 }
 
+/** The sprites of one key: the key itself, its rim (black keys), and the light it throws up the lane when pressed. */
+interface KeySprites {
+  key: Sprite;
+  rim: Sprite | null;
+  beam: Sprite;
+  black: boolean;
+}
+
 /**
  * PixiJS gameplay view: notes fall onto a keyboard. When the player's MIDI
  * keyboard has been measured, the on-screen keyboard is exactly its keys (so
  * lanes line up with the physical keys); otherwise it's zoomed to the chart.
- * Imperative and allocation-free per frame (pooled sprites); React never
- * renders during play.
+ * Imperative and allocation-free per frame (pooled sprites, textures made
+ * once); React never renders during play.
  */
 export class Renderer {
+  private readonly backdrop = new Container();
   private readonly lanes = new Graphics();
+  private readonly laneGuides = new Container();
   private readonly notesLayer = new Container();
+  private readonly beamsLayer = new Container();
   private readonly keysLayer = new Container();
   private readonly popupLayer = new Container();
   private readonly hud = new Container();
-  private readonly hitLine = new Sprite(Texture.WHITE);
-  private readonly noteTexture: Texture;
+  private readonly floor = new Graphics();
+  private readonly glow: Sprite;
+  private readonly floorFade: Sprite;
+  private readonly eqBars = new Container();
+  private readonly hitLine: Sprite;
+  private readonly progressTrack = new Sprite(Texture.WHITE);
+  private readonly progressFill = new Sprite(Texture.WHITE);
+
+  private readonly noteTextures: Record<NoteLook, Texture>;
+  private readonly fadeDown: Texture;
+  private readonly fadeUp: Texture;
+  private readonly beamTexture: Texture;
+  private readonly keyShadeTexture: Texture;
+  private readonly hitLineTexture: Texture;
+  private readonly glowTexture: Texture;
   private readonly pool: NineSliceSprite[] = [];
-  private readonly keySprites = new Map<number, Sprite>();
+  private readonly keySprites = new Map<number, KeySprites>();
   private readonly sounding = new Set<number>();
+  /** Colour of the hand whose note each held key just hit; cleared when the key is let go. */
+  private readonly keyColor = new Map<number, number>();
 
   private readonly labelTextures: Record<Judgment, Texture>;
   private readonly popups: Popup[] = [];
@@ -94,8 +148,14 @@ export class Renderer {
   private labelScale = 1;
 
   private readonly comboText: Text;
+  private readonly comboLabel: Text;
   private readonly scoreText: Text;
+  private readonly accuracyText: Text;
   private readonly waitText: Text;
+  private readonly titleText: Text;
+  private readonly composerText: Text;
+  private readonly modsText: Text;
+  private readonly escText: Text;
   private lastStatsVersion = Number.NaN;
 
   private chart: CompiledChart | null = null;
@@ -106,6 +166,7 @@ export class Renderer {
   private keyboardHeight = 0;
 
   static async create(host: HTMLElement): Promise<Renderer> {
+    await loadFonts();
     const app = new Application();
     await app.init({
       resizeTo: host,
@@ -119,22 +180,110 @@ export class Renderer {
   }
 
   private constructor(readonly app: Application) {
-    const shape = new Graphics().roundRect(0, 0, 16, 16, 5).fill(0xffffff);
-    this.noteTexture = app.renderer.generateTexture(shape);
-    shape.destroy();
+    this.noteTextures = {
+      right: noteTexture(NOTE_LOOKS.right),
+      left: noteTexture(NOTE_LOOKS.left),
+      noHand: noteTexture(NOTE_LOOKS.noHand),
+      accompaniment: noteTexture(NOTE_LOOKS.accompaniment),
+      missed: noteTexture(NOTE_LOOKS.missed),
+    };
+    this.fadeDown = verticalTexture([[0, 1], [1, 0]]);
+    this.fadeUp = verticalTexture([[0, 0], [1, 1]]);
+    this.beamTexture = verticalTexture([[0, 0], [0.45, 0.12], [1, 1]]);
+    this.keyShadeTexture = canvasTexture(4, 64, (ctx) => {
+      const g = ctx.createLinearGradient(0, 0, 0, 64);
+      g.addColorStop(0, 'rgba(255,255,255,0.12)');
+      g.addColorStop(0.08, 'rgba(255,255,255,0)');
+      g.addColorStop(0.84, 'rgba(0,0,0,0)');
+      g.addColorStop(0.9, 'rgba(139,92,255,0.22)');
+      g.addColorStop(1, 'rgba(0,0,0,0.35)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 4, 64);
+    });
+    this.hitLineTexture = canvasTexture(4, 40, (ctx) => {
+      const g = ctx.createLinearGradient(0, 0, 0, 40);
+      g.addColorStop(0, 'rgba(255,43,214,0)');
+      g.addColorStop(0.45, 'rgba(255,43,214,0.16)');
+      g.addColorStop(0.62, 'rgba(34,232,255,0.55)');
+      g.addColorStop(0.7, 'rgba(34,232,255,0.9)');
+      g.addColorStop(0.82, 'rgba(34,232,255,0.25)');
+      g.addColorStop(1, 'rgba(34,232,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 4, 40);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 27, 4, 3);
+    });
+    this.glowTexture = canvasTexture(128, 64, (ctx) => {
+      const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, 'rgba(139,92,255,0.28)');
+      g.addColorStop(1, 'rgba(139,92,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 64);
+    });
+
+    this.glow = new Sprite(this.glowTexture);
+    this.floorFade = new Sprite(this.fadeDown);
+    this.floorFade.tint = COLORS.background;
+    this.backdrop.addChild(this.glow, this.floor, this.floorFade, this.eqBars);
+    this.hitLine = new Sprite(this.hitLineTexture);
 
     this.labelTextures = renderLabels(app);
-    this.comboText = new Text({ text: '', style: { fontFamily: FONT, fontSize: 56, fontWeight: '800', fill: 0xffffff } });
-    this.scoreText = new Text({ text: '', style: { fontFamily: FONT, fontSize: 18, fontWeight: '600', fill: 0xcbd5e1, align: 'right' } });
-    this.waitText = new Text({ text: 'Play the highlighted keys', style: { fontFamily: FONT, fontSize: 16, fontWeight: '600', fill: COLORS.hint } });
-    for (const t of [this.comboText, this.waitText]) t.anchor.set(0.5);
-    this.scoreText.anchor.set(1, 0);
-    this.hud.addChild(this.comboText, this.scoreText, this.waitText);
+    const shadow = (color: string, blur: number, alpha: number) => ({ color, blur, alpha, distance: 0, angle: 0 });
+    this.comboText = new Text({
+      text: '',
+      style: {
+        fontFamily: FONT_DISPLAY,
+        fontSize: 82,
+        fontWeight: '900',
+        fontStyle: 'italic',
+        padding: 24,
+        fill: new FillGradient({
+          type: 'linear',
+          start: { x: 0, y: 0 },
+          end: { x: 1, y: 0 },
+          colorStops: [
+            { offset: 0, color: '#22e8ff' },
+            { offset: 0.5, color: '#ffffff' },
+            { offset: 1, color: '#ff2bd6' },
+          ],
+          textureSpace: 'local',
+        }),
+        dropShadow: shadow('#22e8ff', 18, 0.7),
+      },
+    });
+    this.comboLabel = new Text({
+      text: 'COMBO',
+      style: { fontFamily: FONT_DISPLAY, fontSize: 13, fontWeight: '700', letterSpacing: 8, fill: 0xc9c9ee, padding: 8, dropShadow: shadow('#8b5cff', 8, 0.9) },
+    });
+    this.scoreText = new Text({
+      text: '',
+      style: { fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: '700', fill: 0xffffff, padding: 12, dropShadow: shadow('#22e8ff', 10, 0.6) },
+    });
+    this.accuracyText = new Text({ text: '', style: { fontFamily: FONT_DISPLAY, fontSize: 14, fontWeight: '600', letterSpacing: 1, fill: COLORS.right } });
+    this.waitText = new Text({ text: 'Play the highlighted keys', style: { fontFamily: FONT_UI, fontSize: 16, fontWeight: '600', fill: COLORS.hint } });
+    this.titleText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 17, fontWeight: '600', fill: 0xffffff } });
+    this.composerText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 13, fontWeight: '400', fill: COLORS.muted } });
+    this.modsText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 11, fontWeight: '600', letterSpacing: 2, fill: COLORS.progress } });
+    this.escText = new Text({ text: 'ESC  PAUSE', style: { fontFamily: FONT_UI, fontSize: 11, fontWeight: '600', letterSpacing: 2, fill: COLORS.muted } });
+    for (const t of [this.comboText, this.comboLabel, this.waitText]) t.anchor.set(0.5);
+    for (const t of [this.scoreText, this.accuracyText, this.escText]) t.anchor.set(1, 0);
+    this.progressTrack.alpha = 0.06;
+    this.progressFill.tint = COLORS.progress;
+    this.hud.addChild(
+      this.comboText,
+      this.comboLabel,
+      this.scoreText,
+      this.accuracyText,
+      this.waitText,
+      this.titleText,
+      this.composerText,
+      this.modsText,
+      this.escText,
+      this.progressTrack,
+      this.progressFill,
+    );
 
-    this.hitLine.tint = COLORS.hitLine;
-    this.hitLine.alpha = 0.85;
-
-    app.stage.addChild(this.lanes, this.notesLayer, this.keysLayer, this.hitLine, this.popupLayer, this.hud);
+    app.stage.addChild(this.backdrop, this.lanes, this.laneGuides, this.notesLayer, this.beamsLayer, this.keysLayer, this.hitLine, this.popupLayer, this.hud);
     app.renderer.on('resize', this.relayout);
     this.relayout();
   }
@@ -142,6 +291,7 @@ export class Renderer {
   setChart(chart: CompiledChart | null): void {
     this.chart = chart;
     this.lastStatsVersion = Number.NaN;
+    this.keyColor.clear();
     for (const p of this.popups) this.retire(p);
     this.relayout();
   }
@@ -154,14 +304,23 @@ export class Renderer {
     this.relayout();
   }
 
+  /** The song line at the top left. Rebuilds text, so call it when a run starts or its settings change. */
+  setSongHud(info: SongHud | null): void {
+    this.titleText.text = info?.title ?? '';
+    this.composerText.text = info?.composer ?? '';
+    this.modsText.text = info?.mods.toUpperCase() ?? '';
+    this.layoutSongHud();
+  }
+
   /**
    * Throws the judgment's label up from the key it judged, so each note of a
    * chord gets its own. A label that would overlap a live one is thrown from
-   * a level higher (see pickLevel).
+   * a level higher (see pickLevel). A hit also colours the key in its hand's colour.
    */
   flashJudgment(event: JudgeEvent): void {
     const key = this.layout?.keys.get(event.note);
     if (!key) return;
+    if (event.judgment !== 'miss') this.keyColor.set(event.note, handColor(this.chart?.player[event.playerIndex]));
     const now = performance.now();
     const texture = this.labelTextures[event.judgment];
     const scale = this.labelScale;
@@ -174,7 +333,7 @@ export class Renderer {
     p.active = true;
     p.bornMs = now;
     p.x = x;
-    p.y = this.hitY - labelHeight / 2 - 4 - level * labelHeight * 0.9;
+    p.y = this.hitY - labelHeight / 2 - 4 - level * labelHeight * 0.8;
     p.halfWidth = halfWidth;
     p.level = level;
     p.apexPx = Math.min(90, Math.max(40, this.hitY * 0.12));
@@ -206,13 +365,14 @@ export class Renderer {
         const yBottom = this.hitY - (n.timeMs - frame.nowMs) * pxPerMs;
         const yTop = this.hitY - (n.endMs - frame.nowMs) * pxPerMs;
         const height = Math.max(8, yBottom - yTop - 2);
-        const inset = key.black ? 1 : Math.max(1.5, key.width * 0.08);
+        const inset = key.black ? 1 : Math.max(1.5, key.width * 0.1);
 
+        // The sprite is bigger than the note by NOTE_PAD on every side: that margin holds the glow.
         const sprite = this.acquire(used++);
-        sprite.x = key.x + inset;
-        sprite.y = yBottom - height;
-        sprite.width = Math.max(4, key.width - inset * 2);
-        sprite.height = height;
+        sprite.x = key.x + inset - NOTE_PAD;
+        sprite.y = yBottom - height - NOTE_PAD;
+        sprite.width = Math.max(4, key.width - inset * 2) + NOTE_PAD * 2;
+        sprite.height = height + NOTE_PAD * 2;
         this.paintNote(sprite, n, frame.judgmentOf);
       }
     }
@@ -226,14 +386,24 @@ export class Renderer {
   destroy(): void {
     this.app.renderer.off('resize', this.relayout);
     this.app.destroy(true, { children: true });
-    this.noteTexture.destroy(true);
-    for (const texture of Object.values(this.labelTextures)) texture.destroy(true);
+    const textures = [
+      ...Object.values(this.noteTextures),
+      ...Object.values(this.labelTextures),
+      this.fadeDown,
+      this.fadeUp,
+      this.beamTexture,
+      this.keyShadeTexture,
+      this.hitLineTexture,
+      this.glowTexture,
+    ];
+    for (const texture of textures) texture.destroy(true);
   }
 
   private acquire(index: number): NineSliceSprite {
     let sprite = this.pool[index];
     if (!sprite) {
-      sprite = new NineSliceSprite({ texture: this.noteTexture, leftWidth: 5, rightWidth: 5, topHeight: 5, bottomHeight: 5 });
+      const slice = NOTE_PAD + NOTE_RADIUS;
+      sprite = new NineSliceSprite({ texture: this.noteTextures.right, leftWidth: slice, rightWidth: slice, topHeight: slice, bottomHeight: slice });
       this.pool.push(sprite);
       this.notesLayer.addChild(sprite);
     }
@@ -277,34 +447,42 @@ export class Renderer {
       const { sprite } = p;
       sprite.position.set(p.x + pose.dx, p.y - pose.rise);
       sprite.scale.set(this.labelScale * pose.scale);
-      sprite.rotation = pose.rotation;
+      sprite.rotation = pose.rotation - 0.07; // a slight forward lean, like the combo
       sprite.alpha = pose.alpha;
     }
   }
 
   private paintNote(sprite: NineSliceSprite, n: PlayNote, judgmentOf: FrameState['judgmentOf']): void {
     if (n.role === 'accompaniment') {
-      sprite.tint = COLORS.accompaniment;
-      sprite.alpha = 0.55;
+      sprite.texture = this.noteTextures.accompaniment;
+      sprite.alpha = 0.45;
       return;
     }
     const judgment = judgmentOf(n.playerIndex);
     if (judgment === 'miss') {
-      sprite.tint = COLORS.missed;
+      sprite.texture = this.noteTextures.missed;
       sprite.alpha = 0.9;
       return;
     }
-    sprite.tint = n.hand === 'L' ? COLORS.left : n.hand === 'R' ? COLORS.right : COLORS.noHand;
-    sprite.alpha = judgment ? 0.35 : 1; // hit notes dim once played
+    sprite.texture = n.hand === 'L' ? this.noteTextures.left : n.hand === 'R' ? this.noteTextures.right : this.noteTextures.noHand;
+    sprite.alpha = judgment ? 0.22 : 1; // hit notes dim once played
   }
 
   private paintKeys(frame: FrameState): void {
-    for (const [note, sprite] of this.keySprites) {
-      const black = this.layout?.keys.get(note)?.black ?? false;
-      if (frame.pressed.has(note)) sprite.tint = black ? COLORS.pressedBlack : COLORS.pressedWhite;
-      else if (frame.hint.has(note)) sprite.tint = COLORS.hint;
-      else if (this.sounding.has(note)) sprite.tint = black ? COLORS.soundingBlack : COLORS.soundingWhite;
-      else sprite.tint = this.restTint(note, black);
+    for (const [note, sprites] of this.keySprites) {
+      const { key, beam, black } = sprites;
+      if (frame.pressed.has(note)) {
+        const color = this.keyColor.get(note) ?? COLORS.extraPress;
+        key.tint = color;
+        beam.tint = color;
+        beam.visible = true;
+        continue;
+      }
+      if (this.keyColor.has(note)) this.keyColor.delete(note);
+      beam.visible = false;
+      if (frame.hint.has(note)) key.tint = COLORS.hint;
+      else if (this.sounding.has(note)) key.tint = black ? COLORS.soundingBlack : COLORS.soundingWhite;
+      else key.tint = this.restTint(note, black);
     }
   }
 
@@ -315,58 +493,171 @@ export class Renderer {
   }
 
   private paintHud(frame: FrameState): void {
-    const { width } = this.app.screen;
     if (frame.statsVersion !== this.lastStatsVersion) {
       this.lastStatsVersion = frame.statsVersion;
       const stats = frame.getStats();
-      this.comboText.text = stats && stats.combo >= 2 ? `${stats.combo}` : '';
-      this.scoreText.text = stats
-        ? `${stats.points.toLocaleString()}\n${(stats.accuracy * 100).toFixed(2)}%`
-        : '';
+      const combo = stats && stats.combo >= 2 ? stats.combo : 0;
+      this.comboText.text = combo ? `${combo}` : '';
+      this.comboLabel.visible = combo > 0;
+      this.scoreText.text = stats ? stats.points.toLocaleString() : '';
+      this.accuracyText.text = stats ? `${(stats.accuracy * 100).toFixed(2)}%` : '';
     }
-    this.comboText.alpha = 0.9;
     this.waitText.visible = frame.waiting;
-    this.scoreText.position.set(width - 20, 16);
+    const duration = this.chart?.durationMs ?? 0;
+    const progress = duration > 0 ? Math.min(1, Math.max(0, frame.nowMs / duration)) : 0;
+    this.progressFill.width = this.app.screen.width * progress;
   }
 
   private readonly relayout = (): void => {
     const { width, height } = this.app.screen;
-    this.keyboardHeight = Math.round(Math.min(150, Math.max(70, height * 0.17)));
+    this.keyboardHeight = Math.round(Math.min(150, Math.max(80, height * 0.19)));
     this.hitY = height - this.keyboardHeight;
 
-    const margin = 12;
     const range = this.keyboard
       ? keyboardDisplayRange(this.keyboard, this.chart?.playerRange ?? null)
       : displayRange(this.chart?.range ?? { low: 48, high: 83 });
-    this.layout = layoutKeyboard(range.low, range.high, width - margin * 2, margin);
-    this.labelScale = Math.min(22, Math.max(11, this.layout.whiteWidth * 0.55)) / LABEL_FONT_SIZE;
+    this.layout = layoutKeyboard(range.low, range.high, width, 0);
+    this.labelScale = Math.min(22, Math.max(11, this.layout.whiteWidth * 0.6)) / LABEL_FONT_SIZE;
 
+    this.drawBackdrop(width);
     this.buildKeys(height);
-    this.drawLanes(height);
+    this.drawLanes();
 
-    this.hitLine.position.set(0, this.hitY - 2);
+    const lineHeight = this.hitLineTexture.height;
+    this.hitLine.position.set(0, this.hitY - 28.5);
     this.hitLine.width = width;
-    this.hitLine.height = 3;
+    this.hitLine.height = lineHeight;
 
-    this.comboText.position.set(width / 2, this.hitY * 0.32);
-    this.waitText.position.set(width / 2, this.hitY - 22);
+    const comboSize = Math.round(Math.min(86, Math.max(44, this.hitY * 0.17)));
+    if (this.comboText.style.fontSize !== comboSize) this.comboText.style.fontSize = comboSize;
+    this.comboText.position.set(width / 2, this.hitY * 0.27);
+    this.comboLabel.position.set(width / 2, this.hitY * 0.27 + comboSize * 0.62);
+    this.waitText.position.set(width / 2, this.hitY - 40);
+    this.scoreText.position.set(width - 30, 18);
+    this.accuracyText.position.set(width - 30, 54);
+    this.escText.position.set(width - 30, 80);
+    this.progressTrack.position.set(0, 0);
+    this.progressTrack.width = width;
+    this.progressTrack.height = 3;
+    this.progressFill.position.set(0, 0);
+    this.progressFill.height = 3;
+    this.layoutSongHud();
   };
 
-  private buildKeys(height: number): void {
-    for (const sprite of this.keySprites.values()) sprite.destroy();
-    this.keySprites.clear();
-    if (!this.layout) return;
+  private layoutSongHud(): void {
+    this.titleText.position.set(30, 22);
+    this.composerText.position.set(30, 46);
+    this.modsText.position.set(30, this.composerText.text ? 72 : 50);
+  }
 
-    const sorted = [...this.layout.keys.values()].sort((a, b) => Number(a.black) - Number(b.black)); // whites first, blacks on top
-    for (const key of sorted) {
-      const sprite = new Sprite(Texture.WHITE);
-      sprite.x = key.x + (key.black ? 0 : 0.5);
-      sprite.y = this.hitY;
-      sprite.width = key.black ? key.width : key.width - 1;
-      sprite.height = key.black ? this.keyboardHeight * 0.62 : height - this.hitY;
-      sprite.tint = this.restTint(key.note, key.black);
-      this.keysLayer.addChild(sprite);
-      this.keySprites.set(key.note, sprite);
+  /** The glow behind the keyboard, the grid floor running into the distance and the faint bars along the top. */
+  private drawBackdrop(width: number): void {
+    const hitY = this.hitY;
+    this.glow.width = width * 1.3;
+    this.glow.height = hitY * 0.75;
+    this.glow.position.set(-width * 0.15, hitY - this.glow.height);
+
+    // Perspective floor: lines across get closer together towards the horizon, lines in depth meet at the vanishing point.
+    const floor = this.floor;
+    floor.clear();
+    const horizon = hitY * 0.28;
+    const depth = hitY - horizon;
+    for (let k = 0; k < 18; k++) {
+      const t = 1 / (1 + k * 0.28);
+      const y = horizon + depth * t;
+      floor.moveTo(0, y).lineTo(width, y).stroke({ width: 1, color: COLORS.gridAcross, alpha: 0.2 });
+    }
+    const vanishX = width / 2;
+    const spacing = Math.max(36, width / 26);
+    for (let i = -40; i <= 40; i++) {
+      const xBottom = vanishX + i * spacing;
+      floor
+        .moveTo(xBottom, hitY)
+        .lineTo(xBottom + (vanishX - xBottom) * 0.8, hitY - depth * 0.8)
+        .stroke({ width: 1, color: COLORS.gridDepth, alpha: 0.18 });
+    }
+    // Fade the far end of the floor into the background.
+    this.floorFade.position.set(0, horizon - 2);
+    this.floorFade.width = width;
+    this.floorFade.height = depth * 0.72;
+
+    for (const child of this.eqBars.removeChildren()) child.destroy();
+    const bars = Math.max(24, Math.round(width / 18));
+    const barWidth = (width - 28) / bars;
+    const scale = Math.min(1.2, Math.max(0.5, hitY / 500));
+    for (let i = 0; i < bars; i++) {
+      const bar = new Sprite(this.fadeDown);
+      bar.tint = COLORS.eq;
+      bar.alpha = 0.14;
+      bar.position.set(14 + i * barWidth, 0);
+      bar.width = Math.max(1, barWidth - 3);
+      bar.height = (20 + Math.abs(Math.sin(i * 1.7) * 70 + Math.cos(i * 0.6) * 30)) * scale;
+      this.eqBars.addChild(bar);
+    }
+  }
+
+  private buildKeys(height: number): void {
+    for (const child of this.keysLayer.removeChildren()) child.destroy();
+    for (const child of this.beamsLayer.removeChildren()) child.destroy();
+    this.keySprites.clear();
+    const layout = this.layout;
+    if (!layout) return;
+
+    const top = this.hitY;
+    const keysHeight = height - top;
+    const backplate = new Sprite(Texture.WHITE);
+    backplate.tint = COLORS.keyGap;
+    backplate.position.set(0, top);
+    backplate.width = this.app.screen.width;
+    backplate.height = keysHeight;
+    this.keysLayer.addChild(backplate);
+
+    const keys = [...layout.keys.values()];
+    const beamHeight = Math.min(220, this.hitY * 0.38);
+    const addBeam = (x: number, w: number): Sprite => {
+      const beam = new Sprite(this.beamTexture);
+      beam.blendMode = 'add';
+      beam.alpha = 0.5;
+      beam.position.set(x, top - beamHeight);
+      beam.width = w;
+      beam.height = beamHeight;
+      beam.visible = false;
+      this.beamsLayer.addChild(beam);
+      return beam;
+    };
+
+    for (const k of keys) {
+      if (k.black) continue;
+      const key = new Sprite(Texture.WHITE);
+      key.position.set(k.x + 0.5, top);
+      key.width = k.width - 1;
+      key.height = keysHeight;
+      key.tint = this.restTint(k.note, false);
+      this.keysLayer.addChild(key);
+      this.keySprites.set(k.note, { key, rim: null, beam: addBeam(k.x, k.width), black: false });
+    }
+    // One shading pass over all the white keys: a lit top edge and a darker lip at the front.
+    const shade = new Sprite(this.keyShadeTexture);
+    shade.position.set(0, top);
+    shade.width = this.app.screen.width;
+    shade.height = keysHeight;
+    this.keysLayer.addChild(shade);
+
+    const blackHeight = this.keyboardHeight * 0.62;
+    for (const k of keys) {
+      if (!k.black) continue;
+      const rim = new Sprite(Texture.WHITE);
+      rim.tint = COLORS.blackRim;
+      rim.position.set(k.x, top);
+      rim.width = k.width;
+      rim.height = blackHeight;
+      const key = new Sprite(Texture.WHITE);
+      key.position.set(k.x + 1, top);
+      key.width = Math.max(1, k.width - 2);
+      key.height = blackHeight - 1;
+      key.tint = this.restTint(k.note, true);
+      this.keysLayer.addChild(rim, key);
+      this.keySprites.set(k.note, { key, rim, beam: addBeam(k.x, k.width), black: true });
     }
   }
 
@@ -374,14 +665,21 @@ export class Renderer {
    * Faint guide at every C so the eye can find octaves while notes fall, and a
    * tinted band over lanes the player's keyboard doesn't have.
    */
-  private drawLanes(height: number): void {
+  private drawLanes(): void {
     this.lanes.clear();
+    for (const child of this.laneGuides.removeChildren()) child.destroy();
     const { layout, keyboard } = this;
     if (!layout) return;
-    const laneHeight = height - this.keyboardHeight;
+    const laneHeight = this.hitY;
     for (const key of layout.keys.values()) {
       if (key.note % 12 !== 0) continue;
-      this.lanes.rect(key.x, 0, 1, laneHeight).fill(COLORS.laneGuide);
+      const guide = new Sprite(this.fadeUp);
+      guide.tint = COLORS.lane;
+      guide.alpha = 0.4;
+      guide.position.set(key.x, 0);
+      guide.width = 1;
+      guide.height = laneHeight;
+      this.laneGuides.addChild(guide);
     }
     if (!keyboard) return;
 
@@ -403,23 +701,122 @@ export class Renderer {
   }
 }
 
+const handColor = (note: PlayNote | undefined): number => (note?.hand === 'L' ? COLORS.left : note?.hand === 'R' ? COLORS.right : COLORS.noHand);
+
+/**
+ * Waits (briefly) for the fonts the canvas text uses. Text drawn before its
+ * font has loaded stays in the fallback font, so this runs before any is made.
+ */
+async function loadFonts(): Promise<void> {
+  const fonts = globalThis.document?.fonts;
+  if (!fonts) return;
+  const wanted = ['italic 900 80px Orbitron', '700 26px Orbitron', '600 14px Orbitron', '600 17px Outfit', '400 13px Outfit'];
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2500));
+  await Promise.race([Promise.all(wanted.map((f) => fonts.load(f))).then(() => undefined), timeout]).catch(() => undefined);
+}
+
+/** A texture drawn once on a canvas (at TEXTURE_RESOLUTION), sized in CSS pixels. */
+function canvasTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width * TEXTURE_RESOLUTION;
+  canvas.height = height * TEXTURE_RESOLUTION;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(TEXTURE_RESOLUTION, TEXTURE_RESOLUTION);
+    draw(ctx);
+  }
+  return new Texture({ source: new CanvasSource({ resource: canvas, resolution: TEXTURE_RESOLUTION }) });
+}
+
+/** A white strip whose opacity follows `stops` ([offset, alpha]) from top to bottom; tinted where it's used. */
+function verticalTexture(stops: ReadonlyArray<readonly [number, number]>): Texture {
+  return canvasTexture(4, 64, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 64);
+    for (const [offset, alpha] of stops) g.addColorStop(offset, `rgba(255,255,255,${alpha})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 4, 64);
+  });
+}
+
+/**
+ * A falling note: a body that brightens towards its bottom edge, a light rim
+ * and a glow around it, drawn into the NOTE_PAD margin. Used as a nine-slice,
+ * so the rim and glow keep their size whatever the note's length.
+ */
+function noteTexture(look: { fill: string; rim: string; glow: number }): Texture {
+  const slice = NOTE_PAD + NOTE_RADIUS;
+  const width = slice * 2 + 8;
+  const height = slice * 2 + 24;
+  return canvasTexture(width, height, (ctx) => {
+    const x = NOTE_PAD;
+    const y = NOTE_PAD;
+    const w = width - NOTE_PAD * 2;
+    const h = height - NOTE_PAD * 2;
+    if (look.glow > 0) {
+      // Glow outside the note only (like a CSS box-shadow): draw it, then cut the note's shape out of it.
+      ctx.save();
+      ctx.shadowColor = withAlpha(look.fill, look.glow);
+      ctx.fillStyle = look.fill;
+      for (const blur of [NOTE_PAD * 0.6, NOTE_PAD * 1.4]) {
+        ctx.shadowBlur = blur;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, NOTE_RADIUS);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, NOTE_RADIUS);
+      ctx.fill();
+      ctx.restore();
+    }
+    const body = ctx.createLinearGradient(0, y, 0, y + h);
+    body.addColorStop(0, withAlpha(look.fill, 0.35));
+    body.addColorStop(1, withAlpha(look.fill, 0.85));
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, NOTE_RADIUS);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x + 2.5, y + 2.5, w - 5, h - 5, NOTE_RADIUS - 2);
+    ctx.stroke();
+    ctx.strokeStyle = look.rim;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5, NOTE_RADIUS - 0.75);
+    ctx.stroke();
+  });
+}
+
+function withAlpha(hex: string, alpha: number): string {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+}
+
 /**
  * One texture per judgment label, rendered once so popups are plain sprites
- * (no text re-rendering mid-song). A dark outline keeps them readable over notes.
+ * (no text re-rendering mid-song). A dark outline keeps them readable over
+ * notes; the glow is the judgment's colour.
  */
 function renderLabels(app: Application): Record<Judgment, Texture> {
   const resolution = Math.max(2, app.renderer.resolution); // labels pop in slightly larger than 1:1
   const render = (j: Judgment): Texture => {
-    const { label, color } = JUDGMENT_STYLE[j];
+    const { label, fill, glow } = JUDGMENT_STYLE[j];
     const text = new Text({
       text: label,
       style: {
-        fontFamily: FONT,
+        fontFamily: FONT_DISPLAY,
         fontSize: LABEL_FONT_SIZE,
-        fontWeight: '800',
-        fill: color,
-        letterSpacing: 1,
-        stroke: { color: COLORS.background, width: 5, join: 'round' },
+        fontWeight: '900',
+        fontStyle: 'italic',
+        fill,
+        letterSpacing: 2,
+        padding: 14,
+        stroke: { color: COLORS.background, width: 4, join: 'round' },
+        dropShadow: { color: glow, blur: 12, alpha: 0.95, distance: 0, angle: 0 },
       },
     });
     const texture = app.renderer.generateTexture({ target: text, resolution });

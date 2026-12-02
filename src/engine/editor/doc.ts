@@ -3,6 +3,7 @@ import {
   computeRange,
   type Hand,
   type KlaviMap,
+  type MapAudioClip,
   type MapNote,
   type MapPart,
   type MeterPoint,
@@ -318,8 +319,8 @@ export function setMeta(doc: EditorDoc, patch: Partial<EditorDoc['meta']>): Edit
 
 // ── Audio ─────────────────────────────────────────────────────────────
 
-export const clipDurationMs = (c: AudioClip): number => (c.sourceEndMs - c.sourceStartMs) / c.rate;
-export const clipEndMs = (c: AudioClip): number => c.startMs + clipDurationMs(c);
+export const clipDurationMs = (c: MapAudioClip): number => (c.sourceEndMs - c.sourceStartMs) / c.rate;
+export const clipEndMs = (c: MapAudioClip): number => c.startMs + clipDurationMs(c);
 
 /** A new track playing the whole file from the start of the song. */
 export function setAudioSource(doc: EditorDoc, source: { id: number; fileName: string; durationMs: number }): EditorDoc {

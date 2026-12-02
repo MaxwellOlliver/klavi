@@ -4,6 +4,7 @@ import type { MidiDeviceInfo, MidiStatus } from '../engine/input/midiInput';
 import type { Grade, Judgment } from '../engine/judge/Judge';
 import type { KeyRange } from '../engine/range/keyRange';
 import type { RangeSetupState } from '../engine/range/RangeSetup';
+import { DEFAULT_SOUND, isSoundId, type SoundId } from '../engine/audio/sounds';
 
 /**
  * App-wide state. Vanilla (React-free) so the engine can read and write it
@@ -21,13 +22,17 @@ export interface Settings {
   scrollMs: number;
   /** Subtracted from input timestamps; positive if you tend to land late because of latency. */
   inputOffsetMs: number;
-  /** Play the sampled piano for your own notes. Off = use the keyboard's own sound. */
+  /** Play the chosen sound for your own notes. Off = use the keyboard's own sound. */
   liveSound: boolean;
+  /** Instrument for your notes and the parts the game plays (see engine/audio/sounds.ts). */
+  sound: SoundId;
 }
 
 export type GameStatus = 'empty' | 'ready' | 'loading-audio' | 'playing' | 'paused' | 'finished' | 'error';
 
 export interface SongInfo {
+  /** mapFingerprint() of the loaded map: personal bests are kept by it. */
+  fingerprint: string;
   title: string;
   composer?: string;
   source?: string;
@@ -36,6 +41,8 @@ export interface SongInfo {
   /** Range of the notes the player plays with the current hand selection; null if none. */
   playerRange: KeyRange | null;
   playerNotes: number;
+  /** The map's recording: none, plays along, or the map has one but its file wasn't handed over. */
+  audio: 'none' | 'ready' | 'missing';
 }
 
 /** What Klavi remembers about a MIDI keyboard, keyed by deviceKey(). */
@@ -88,7 +95,15 @@ export interface KlaviState {
   /** Piano samples loaded and AudioContext unlocked. */
   audioReady: boolean;
   audioProgress: { loaded: number; total: number } | null;
+  /** Rendering the song's recording at the chosen speed before a run (status 'loading-audio'). */
+  preparingSong: boolean;
+  /** A newly chosen sound loading while the previous one keeps playing, or null. */
+  soundLoading: { id: SoundId; loaded: number; total: number } | null;
+  /** Why the last chosen sound couldn't load (the previous one stays). */
+  soundError: string | null;
   results: Results | null;
+  /** The selected song is playing as a preview in song select. */
+  previewing: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -98,6 +113,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollMs: 2200,
   inputOffsetMs: 0,
   liveSound: true,
+  sound: DEFAULT_SOUND,
 };
 
 const SETTINGS_KEY = 'klavi.settings.v1';
@@ -106,7 +122,10 @@ const KEYBOARDS_KEY = 'klavi.keyboards.v1';
 function loadSettings(): Settings {
   try {
     const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) } : DEFAULT_SETTINGS;
+    if (!raw) return DEFAULT_SETTINGS;
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+    if (!isSoundId(settings.sound)) settings.sound = DEFAULT_SOUND; // a sound that's since been removed
+    return settings;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -143,7 +162,11 @@ export const klaviStore = createStore<KlaviState>()(() => ({
   keyboardOctaveBase: 60,
   audioReady: false,
   audioProgress: null,
+  preparingSong: false,
+  soundLoading: null,
+  soundError: null,
   results: null,
+  previewing: false,
 }));
 
 export type KlaviStore = typeof klaviStore;

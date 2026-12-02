@@ -1,15 +1,20 @@
 import type { KlaviMap } from '../engine/map/types';
 import { parseKlaviMap } from '../engine/map/validate';
+import { withStore } from './db';
 
 /**
- * The editor's work in progress survives a reload: the map (small) in
- * localStorage, the audio file (large) in IndexedDB. One draft, not a library.
+ * The editor's single draft from before Studio had a map library: the map in
+ * localStorage, its audio file in IndexedDB. Only read once, to move it into
+ * the library (see mapLibrary.ts), then cleared.
  */
 
 const MAP_KEY = 'klavi.editor.draft.v1';
-const DB_NAME = 'klavi';
-const DB_STORE = 'files';
 const AUDIO_KEY = 'editor-audio';
+
+export interface StoredAudio {
+  blob: Blob;
+  name: string;
+}
 
 export function loadDraftMap(): KlaviMap | null {
   try {
@@ -20,55 +25,6 @@ export function loadDraftMap(): KlaviMap | null {
   }
 }
 
-export function saveDraftMap(map: KlaviMap): void {
-  try {
-    globalThis.localStorage?.setItem(MAP_KEY, JSON.stringify(map));
-  } catch {
-    // Storage full or unavailable: the draft just won't survive a reload.
-  }
-}
-
-/** True if the draft has notes worth asking about before replacing it. */
-export function draftHasNotes(): boolean {
-  return loadDraftMap()?.parts.some((p) => p.notes.length > 0) ?? false;
-}
-
-interface StoredAudio {
-  blob: Blob;
-  name: string;
-}
-
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(DB_STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await openDb();
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const request = run(db.transaction(DB_STORE, mode).objectStore(DB_STORE));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
-export async function saveDraftAudio(file: StoredAudio | null): Promise<void> {
-  try {
-    if (file) await withStore('readwrite', (s) => s.put({ blob: file.blob, name: file.name }, AUDIO_KEY));
-    else await withStore('readwrite', (s) => s.delete(AUDIO_KEY));
-  } catch {
-    // IndexedDB unavailable (private mode): the audio has to be loaded again after a reload.
-  }
-}
-
 export async function loadDraftAudio(): Promise<StoredAudio | null> {
   try {
     const value: unknown = await withStore('readonly', (s) => s.get(AUDIO_KEY));
@@ -76,5 +32,15 @@ export async function loadDraftAudio(): Promise<StoredAudio | null> {
     return stored?.blob instanceof Blob && typeof stored.name === 'string' ? { blob: stored.blob, name: stored.name } : null;
   } catch {
     return null;
+  }
+}
+
+/** Forget the old draft once it's in the library. */
+export async function clearDraft(): Promise<void> {
+  try {
+    globalThis.localStorage?.removeItem(MAP_KEY);
+    await withStore('readwrite', (s) => s.delete(AUDIO_KEY));
+  } catch {
+    // Left behind; it's read again only while the library is empty.
   }
 }

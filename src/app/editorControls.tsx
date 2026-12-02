@@ -62,6 +62,7 @@ export function NumberField(props: {
 const ICONS = {
   play: <path d="M5 3.5v13l11-6.5z" />,
   pause: <path d="M5 3h3.5v14H5zM11.5 3H15v14h-3.5z" />,
+  stop: <path d="M4.5 4.5h11v11h-11z" />,
   record: <circle cx="10" cy="10" r="5.5" />,
   start: <path d="M4 3h2.5v14H4zM16 3.5v13L7.5 10z" />,
   undo: <path d="M7.5 5V2L2 7l5.5 5V9c4 0 6.5 1.5 8 5-.5-5-3-8.5-8-9z" />,
