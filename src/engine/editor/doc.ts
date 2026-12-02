@@ -1,0 +1,452 @@
+import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
+import {
+  computeRange,
+  type Hand,
+  type KlaviMap,
+  type MapAudioClip,
+  type MapNote,
+  type MapPart,
+  type MeterPoint,
+  type TempoPoint,
+} from '../map/types';
+
+/**
+ * The editor's working copy of a map. Immutable: every edit returns a new doc,
+ * which is what makes undo a stack of docs. Notes keep the map's tick timing
+ * (so a tempo change keeps them on their beats); the audio track is in ms.
+ */
+
+export interface EditorNote extends MapNote {
+  /** Stable for the life of the doc, so selection survives edits. */
+  id: number;
+  partId: string;
+}
+
+export type EditorPart = Omit<MapPart, 'notes'>;
+
+export interface AudioClip {
+  id: number;
+  /** The part of the file this clip plays (trim), in ms of the file. */
+  sourceStartMs: number;
+  sourceEndMs: number;
+  /** Song ms where the clip starts. */
+  startMs: number;
+  /** Speed with the pitch kept; 1.25 = 25% faster and shorter. */
+  rate: number;
+}
+
+export interface AudioTrack {
+  /** Which loaded file this track plays (runtime only; files are matched again by name after a reload). */
+  sourceId: number;
+  fileName: string;
+  sourceDurationMs: number;
+  /** 0…1 */
+  gain: number;
+  muted: boolean;
+  clips: AudioClip[];
+}
+
+export interface EditorDoc {
+  meta: KlaviMap['meta'];
+  ppq: number;
+  tempo: TempoPoint[];
+  meters: MeterPoint[];
+  parts: EditorPart[];
+  /** Sorted by tick, then pitch. */
+  notes: EditorNote[];
+  audio: AudioTrack | null;
+  nextId: number;
+}
+
+export type NewNote = Omit<EditorNote, 'id'>;
+
+export const DEFAULT_PPQ = 960;
+export const MIN_BPM = 20;
+export const MAX_BPM = 400;
+export const MIN_RATE = 0.5;
+export const MAX_RATE = 2;
+/** Shortest clip a trim can leave. */
+export const MIN_CLIP_MS = 50;
+
+const PIANO = { kind: 'sampled-piano', id: 'splendid-grand' } as const;
+const RIGHT: EditorPart = { id: 'rh', name: 'Right hand', defaultRole: 'player', hand: 'R', instrument: PIANO };
+const LEFT: EditorPart = { id: 'lh', name: 'Left hand', defaultRole: 'player', hand: 'L', instrument: PIANO };
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const byTime = (a: EditorNote, b: EditorNote) => a.tick - b.tick || a.note - b.note || a.id - b.id;
+
+export function emptyDoc(title = 'Untitled'): EditorDoc {
+  return {
+    meta: { title, license: 'original' },
+    ppq: DEFAULT_PPQ,
+    tempo: [{ tick: 0, bpm: 120 }],
+    meters: [{ tick: 0, meter: [4, 4] }],
+    parts: [RIGHT, LEFT],
+    notes: [],
+    audio: null,
+    nextId: 1,
+  };
+}
+
+/** Every doc has a right- and a left-hand part to put new notes in. */
+function withHandParts(parts: EditorPart[]): EditorPart[] {
+  const result = [...parts];
+  const has = (hand: Hand) => result.some((p) => p.defaultRole === 'player' && p.hand === hand);
+  const freeId = (id: string) => (result.some((p) => p.id === id) ? `${id}-${result.length}` : id);
+  if (!has('R')) result.unshift({ ...RIGHT, id: freeId('rh') });
+  if (!has('L')) result.splice(1, 0, { ...LEFT, id: freeId('lh') });
+  return result;
+}
+
+export function docFromMap(map: KlaviMap): EditorDoc {
+  let nextId = 1;
+  const notes: EditorNote[] = [];
+  const parts: EditorPart[] = [];
+  for (const { notes: partNotes, ...part } of map.parts) {
+    parts.push(part);
+    for (const n of partNotes) notes.push({ ...n, id: nextId++, partId: part.id });
+  }
+  notes.sort(byTime);
+
+  let audio: AudioTrack | null = null;
+  if (map.audio) {
+    const sourceDurationMs = Math.max(0, ...map.audio.clips.map((c) => c.sourceEndMs));
+    audio = {
+      sourceId: 0, // not loaded yet
+      fileName: map.audio.fileName,
+      sourceDurationMs,
+      gain: map.audio.gain,
+      muted: false,
+      clips: map.audio.clips.map((c) => ({ ...c, id: nextId++ })),
+    };
+  }
+
+  return {
+    meta: { ...map.meta },
+    ppq: map.ppq,
+    tempo: map.tempo.length ? map.tempo.map((t) => ({ ...t })) : [{ tick: 0, bpm: 120 }],
+    meters: map.meters.length ? map.meters.map((m) => ({ ...m })) : [{ tick: 0, meter: [4, 4] }],
+    parts: withHandParts(parts),
+    notes,
+    audio,
+    nextId,
+  };
+}
+
+export function mapFromDoc(doc: EditorDoc): KlaviMap {
+  const parts: MapPart[] = doc.parts
+    .map((part) => ({
+      ...part,
+      notes: doc.notes
+        .filter((n) => n.partId === part.id)
+        .map(({ tick, note, durationTicks, velocity }) => ({ tick, note, durationTicks, velocity })),
+    }))
+    // Empty hand parts are only there to receive notes; leave them out of the map.
+    .filter((p) => p.notes.length > 0);
+
+  const map: KlaviMap = {
+    formatVersion: 1,
+    meta: { ...doc.meta },
+    ppq: doc.ppq,
+    tempo: doc.tempo.map((t) => ({ ...t })),
+    meters: doc.meters.map((m) => ({ ...m })),
+    range: computeRange(parts),
+    parts,
+  };
+  if (doc.audio) {
+    map.audio = {
+      fileName: doc.audio.fileName,
+      gain: doc.audio.gain,
+      clips: doc.audio.clips.map(({ sourceStartMs, sourceEndMs, startMs, rate }) => ({ sourceStartMs, sourceEndMs, startMs, rate })),
+    };
+  }
+  return map;
+}
+
+// ── Parts ─────────────────────────────────────────────────────────────
+
+export function partForHand(doc: EditorDoc, hand: Hand): EditorPart {
+  return doc.parts.find((p) => p.defaultRole === 'player' && p.hand === hand) ?? doc.parts[0]!;
+}
+
+export function partOf(doc: EditorDoc, partId: string): EditorPart | undefined {
+  return doc.parts.find((p) => p.id === partId);
+}
+
+// ── Notes ─────────────────────────────────────────────────────────────
+
+const clampNote = (n: number) => clamp(Math.round(n), PIANO_LOW, PIANO_HIGH);
+
+export function addNotes(doc: EditorDoc, added: readonly NewNote[]): { doc: EditorDoc; ids: number[] } {
+  let nextId = doc.nextId;
+  const ids: number[] = [];
+  const fresh = added.map((n) => {
+    const id = nextId++;
+    ids.push(id);
+    return {
+      ...n,
+      id,
+      tick: Math.max(0, Math.round(n.tick)),
+      durationTicks: Math.max(1, Math.round(n.durationTicks)),
+      note: clampNote(n.note),
+      velocity: clamp(Math.round(n.velocity), 1, 127),
+    };
+  });
+  return { doc: { ...doc, notes: [...doc.notes, ...fresh].sort(byTime), nextId }, ids };
+}
+
+export function deleteNotes(doc: EditorDoc, ids: ReadonlySet<number>): EditorDoc {
+  if (ids.size === 0) return doc;
+  return { ...doc, notes: doc.notes.filter((n) => !ids.has(n.id)) };
+}
+
+/** Apply `change` to the selected notes and keep the list sorted. */
+export function updateNotes(doc: EditorDoc, ids: ReadonlySet<number>, change: (n: EditorNote) => Partial<MapNote & { partId: string }>): EditorDoc {
+  if (ids.size === 0) return doc;
+  let changed = false;
+  const notes = doc.notes.map((n) => {
+    if (!ids.has(n.id)) return n;
+    const patch = change(n);
+    const next = { ...n, ...patch };
+    if (next.tick !== n.tick || next.note !== n.note || next.durationTicks !== n.durationTicks || next.velocity !== n.velocity || next.partId !== n.partId)
+      changed = true;
+    return next;
+  });
+  return changed ? { ...doc, notes: notes.sort(byTime) } : doc;
+}
+
+/**
+ * Move notes by whole ticks and semitones. The move is limited as a group, so
+ * a chord keeps its shape at the edges of the piano and the start of the song.
+ */
+export function moveNotes(doc: EditorDoc, ids: ReadonlySet<number>, dTick: number, dNote: number): EditorDoc {
+  const moving = doc.notes.filter((n) => ids.has(n.id));
+  if (moving.length === 0) return doc;
+  let minTick = Infinity;
+  let low = Infinity;
+  let high = -Infinity;
+  for (const n of moving) {
+    minTick = Math.min(minTick, n.tick);
+    low = Math.min(low, n.note);
+    high = Math.max(high, n.note);
+  }
+  const dt = Math.max(Math.round(dTick), -minTick);
+  const dn = clamp(Math.round(dNote), PIANO_LOW - low, PIANO_HIGH - high);
+  if (dt === 0 && dn === 0) return doc;
+  return updateNotes(doc, ids, (n) => ({ tick: n.tick + dt, note: n.note + dn }));
+}
+
+/** Lengthen or shorten every selected note by `dTicks`, never below `minTicks`. */
+export function resizeNotes(doc: EditorDoc, ids: ReadonlySet<number>, dTicks: number, minTicks: number): EditorDoc {
+  const min = Math.max(1, Math.round(minTicks));
+  return updateNotes(doc, ids, (n) => ({ durationTicks: Math.max(min, Math.round(n.durationTicks + dTicks)) }));
+}
+
+/** Snap starts and ends to the grid; every note keeps at least one grid step. */
+export function quantizeNotes(
+  doc: EditorDoc,
+  ids: ReadonlySet<number>,
+  snap: (tick: number) => number,
+  step: number,
+): EditorDoc {
+  if (!(step > 0)) return doc;
+  return updateNotes(doc, ids, (n) => {
+    const tick = Math.max(0, snap(n.tick));
+    const end = Math.max(tick + step, snap(n.tick + n.durationTicks));
+    return { tick, durationTicks: Math.round(end - tick) };
+  });
+}
+
+export function setNotesPart(doc: EditorDoc, ids: ReadonlySet<number>, partId: string): EditorDoc {
+  if (!partOf(doc, partId)) return doc;
+  return updateNotes(doc, ids, () => ({ partId }));
+}
+
+/** Copies of `notes` moved so the earliest starts at `atTick`. */
+export function pasteNotes(doc: EditorDoc, notes: readonly NewNote[], atTick: number): { doc: EditorDoc; ids: number[] } {
+  if (notes.length === 0) return { doc, ids: [] };
+  const first = Math.min(...notes.map((n) => n.tick));
+  return addNotes(
+    doc,
+    notes.map((n) => ({ ...n, tick: n.tick - first + atTick })),
+  );
+}
+
+/** Notes overlapping [fromTick, toTick) with pitches low…high. */
+export function notesInBox(doc: EditorDoc, fromTick: number, toTick: number, low: number, high: number): number[] {
+  const ids: number[] = [];
+  for (const n of doc.notes) {
+    if (n.tick >= toTick) break;
+    if (n.tick + n.durationTicks > fromTick && n.note >= low && n.note <= high) ids.push(n.id);
+  }
+  return ids;
+}
+
+/** The last tick any note sounds. */
+export function lastNoteTick(doc: EditorDoc): number {
+  let end = 0;
+  for (const n of doc.notes) end = Math.max(end, n.tick + n.durationTicks);
+  return end;
+}
+
+// ── Tempo, meter, meta ────────────────────────────────────────────────
+
+export const bpmOf = (doc: EditorDoc): number => doc.tempo[0]?.bpm ?? 120;
+
+/** Set the starting tempo. Notes stay on their beats; the audio stays where it is. */
+export function setTempo(doc: EditorDoc, bpm: number): EditorDoc {
+  const value = clamp(Math.round(bpm * 100) / 100, MIN_BPM, MAX_BPM);
+  if (!Number.isFinite(value) || value === bpmOf(doc)) return doc;
+  const [, ...rest] = doc.tempo;
+  return { ...doc, tempo: [{ tick: 0, bpm: value }, ...rest] };
+}
+
+const FOUR_FOUR = [4, 4] as const;
+
+export function meterOf(doc: EditorDoc): readonly [number, number] {
+  return doc.meters[0]?.meter ?? FOUR_FOUR;
+}
+
+export function setMeter(doc: EditorDoc, beats: number, unit: number): EditorDoc {
+  const meter = [clamp(Math.round(beats), 1, 32), unit] as const;
+  const [, ...rest] = doc.meters;
+  return { ...doc, meters: [{ tick: 0, meter }, ...rest] };
+}
+
+export function setMeta(doc: EditorDoc, patch: Partial<EditorDoc['meta']>): EditorDoc {
+  return { ...doc, meta: { ...doc.meta, ...patch } };
+}
+
+// ── Audio ─────────────────────────────────────────────────────────────
+
+export const clipDurationMs = (c: MapAudioClip): number => (c.sourceEndMs - c.sourceStartMs) / c.rate;
+export const clipEndMs = (c: MapAudioClip): number => c.startMs + clipDurationMs(c);
+
+/** A new track playing the whole file from the start of the song. */
+export function setAudioSource(doc: EditorDoc, source: { id: number; fileName: string; durationMs: number }): EditorDoc {
+  const clip: AudioClip = { id: doc.nextId, sourceStartMs: 0, sourceEndMs: source.durationMs, startMs: 0, rate: 1 };
+  return {
+    ...doc,
+    nextId: doc.nextId + 1,
+    audio: { sourceId: source.id, fileName: source.fileName, sourceDurationMs: source.durationMs, gain: doc.audio?.gain ?? 0.8, muted: false, clips: [clip] },
+  };
+}
+
+/** Point the track at a newly loaded copy of its file, keeping the clips (after a reload). */
+export function relinkAudio(doc: EditorDoc, source: { id: number; fileName: string; durationMs: number }): EditorDoc {
+  if (!doc.audio) return doc;
+  const clips = doc.audio.clips
+    .map((c) => ({ ...c, sourceEndMs: Math.min(c.sourceEndMs, source.durationMs) }))
+    .filter((c) => c.sourceEndMs - c.sourceStartMs >= MIN_CLIP_MS);
+  return { ...doc, audio: { ...doc.audio, sourceId: source.id, fileName: source.fileName, sourceDurationMs: source.durationMs, clips } };
+}
+
+/** Trim a clip's start to a position in the file (ms), keeping the audio where it is on the timeline. */
+export function setClipIn(doc: EditorDoc, id: number, sourceMs: number): EditorDoc {
+  const c = clipById(doc, id);
+  return c ? trimClipStart(doc, id, c.startMs + (sourceMs - c.sourceStartMs) / c.rate) : doc;
+}
+
+/** Trim a clip's end to a position in the file (ms). */
+export function setClipOut(doc: EditorDoc, id: number, sourceMs: number): EditorDoc {
+  const c = clipById(doc, id);
+  return c && doc.audio ? trimClipEnd(doc, id, c.startMs + (sourceMs - c.sourceStartMs) / c.rate, doc.audio.sourceDurationMs) : doc;
+}
+
+export function removeAudio(doc: EditorDoc): EditorDoc {
+  return doc.audio ? { ...doc, audio: null } : doc;
+}
+
+export function setAudioMix(doc: EditorDoc, patch: Partial<Pick<AudioTrack, 'gain' | 'muted'>>): EditorDoc {
+  return doc.audio ? { ...doc, audio: { ...doc.audio, ...patch } } : doc;
+}
+
+export function clipById(doc: EditorDoc, id: number | null): AudioClip | undefined {
+  return id === null ? undefined : doc.audio?.clips.find((c) => c.id === id);
+}
+
+function replaceClip(doc: EditorDoc, id: number, make: (c: AudioClip, track: AudioTrack) => AudioClip | AudioClip[] | null): EditorDoc {
+  const track = doc.audio;
+  if (!track || !track.clips.some((c) => c.id === id)) return doc;
+  const clips = track.clips.flatMap((c) => {
+    if (c.id !== id) return [c];
+    const made = make(c, track);
+    return made === null ? [] : made;
+  });
+  return { ...doc, audio: { ...track, clips: clips.sort((a, b) => a.startMs - b.startMs) } };
+}
+
+/** Move a clip so it starts at `startMs` (never before the song starts). */
+export function moveClip(doc: EditorDoc, id: number, startMs: number): EditorDoc {
+  return replaceClip(doc, id, (c) => ({ ...c, startMs: Math.max(0, startMs) }));
+}
+
+/**
+ * Trim a clip's start to song time `atMs`, leaving the audio where it is on
+ * the timeline (only what's played changes).
+ */
+export function trimClipStart(doc: EditorDoc, id: number, atMs: number): EditorDoc {
+  return replaceClip(doc, id, (c) => {
+    // Can't start before the file does, before the song does, or within MIN_CLIP_MS of the end.
+    const earliest = Math.max(c.startMs - c.sourceStartMs / c.rate, 0);
+    const latest = clipEndMs(c) - MIN_CLIP_MS / c.rate;
+    const start = clamp(atMs, earliest, latest);
+    return { ...c, startMs: start, sourceStartMs: c.sourceStartMs + (start - c.startMs) * c.rate };
+  });
+}
+
+/** Trim a clip's end to song time `atMs`. */
+export function trimClipEnd(doc: EditorDoc, id: number, atMs: number, sourceDurationMs: number): EditorDoc {
+  return replaceClip(doc, id, (c) => {
+    const sourceEnd = clamp(c.sourceStartMs + (atMs - c.startMs) * c.rate, c.sourceStartMs + MIN_CLIP_MS, sourceDurationMs);
+    return { ...c, sourceEndMs: sourceEnd };
+  });
+}
+
+/** Change a clip's speed, keeping where it starts. */
+export function setClipRate(doc: EditorDoc, id: number, rate: number): EditorDoc {
+  const value = clamp(Math.round(rate * 1000) / 1000, MIN_RATE, MAX_RATE);
+  return replaceClip(doc, id, (c) => ({ ...c, rate: value }));
+}
+
+/**
+ * Stretch a clip by dragging one of its ends to `atMs`: the other end stays
+ * put and the speed changes to fit.
+ */
+export function stretchClip(doc: EditorDoc, id: number, edge: 'start' | 'end', atMs: number): EditorDoc {
+  return replaceClip(doc, id, (c) => {
+    const sourceMs = c.sourceEndMs - c.sourceStartMs;
+    const end = clipEndMs(c);
+    // A clip can't start before the song does, so the start edge stops at 0.
+    const target = edge === 'end' ? atMs - c.startMs : end - Math.max(0, atMs);
+    const rate = clamp(sourceMs / Math.max(1, target), MIN_RATE, MAX_RATE);
+    const rounded = Math.round(rate * 1000) / 1000;
+    const duration = sourceMs / rounded;
+    return edge === 'end' ? { ...c, rate: rounded } : { ...c, rate: rounded, startMs: Math.max(0, end - duration) };
+  });
+}
+
+/** Cut a clip in two at song time `atMs`. Returns the doc unchanged if `atMs` isn't inside it. */
+export function splitClip(doc: EditorDoc, id: number, atMs: number): { doc: EditorDoc; rightId: number | null } {
+  const clip = clipById(doc, id);
+  if (!clip) return { doc, rightId: null };
+  const sourceAt = clip.sourceStartMs + (atMs - clip.startMs) * clip.rate;
+  if (sourceAt - clip.sourceStartMs < MIN_CLIP_MS || clip.sourceEndMs - sourceAt < MIN_CLIP_MS) return { doc, rightId: null };
+  const rightId = doc.nextId;
+  const next = replaceClip(doc, id, (c) => [
+    { ...c, sourceEndMs: sourceAt },
+    { ...c, id: rightId, sourceStartMs: sourceAt, startMs: atMs },
+  ]);
+  return { doc: { ...next, nextId: rightId + 1 }, rightId };
+}
+
+export function deleteClip(doc: EditorDoc, id: number): EditorDoc {
+  return replaceClip(doc, id, () => null);
+}
+
+/** The clip playing at song time `ms`, preferring `preferId`. */
+export function clipAt(doc: EditorDoc, ms: number, preferId: number | null = null): AudioClip | undefined {
+  const clips = doc.audio?.clips ?? [];
+  const inside = (c: AudioClip) => c.startMs <= ms && ms < clipEndMs(c);
+  return clips.find((c) => c.id === preferId && inside(c)) ?? clips.find(inside);
+}

@@ -15,7 +15,7 @@ npm run build      # typecheck + production build
 
 Use **Chrome or Edge** on desktop. Firefox also works, but it asks you to install a site-permission add-on the first time. Safari and iOS have no Web MIDI.
 
-Web MIDI needs a secure context; `localhost` counts. Piano samples stream from `smpldsnds.github.io` the first time you press Start.
+Web MIDI needs a secure context; `localhost` counts. Instrument samples stream from `smpldsnds.github.io` and `gleitz.github.io` the first time you press Start or pick a sound.
 
 ### Controls
 
@@ -36,7 +36,8 @@ src/
       SongClock.ts        interface shared by both clock kinds
       TransportClock.ts   virtual transport: pause, seek, rate, wait-mode barrier
     audio/
-      AudioEngine.ts      AudioContext + sampled piano (smplr), live notes, sustain pedal
+      AudioEngine.ts      AudioContext + the chosen instrument (smplr), live notes, sustain pedal
+      sounds.ts           sound catalog: grand, electric pianos, harpsichord, clavinet, organ…
       AccompanimentScheduler.ts  lookahead scheduler, never past the wait barrier
     input/
       midiInput.ts        Web MIDI, judged on event.timeStamp
@@ -49,10 +50,11 @@ src/
       importMidi.ts       .mid → map (hand split heuristics)
       demo.ts             Bach, Prelude in C BWV 846, bars 1–11
     render/
-      Renderer.ts         PixiJS, pooled sprites, HUD drawn in canvas
+      Renderer.ts         PixiJS neon playfield, pooled sprites, HUD drawn in canvas
       keyboardLayout.ts   key geometry, range → displayed octaves
   state/store.ts          zustand vanilla store (settings persist to localStorage)
-  app/                    React shell: sidebar, overlays, results
+  state/songLibrary.ts    the songs song select lists (imports kept in IndexedDB)
+  app/                    React shell: song select, pause menu, results, settings, Studio
 ```
 
 Design rules the code follows:
@@ -61,6 +63,7 @@ Design rules the code follows:
 - **One song clock.** `TransportClock` advances with `performance.now()`, the same timebase as MIDI and key event timestamps. `toCtxTime()` maps song time onto the AudioContext clock through `getOutputTimestamp()`, so accompaniment is *heard* on time.
 - **Hits are judged on input timestamps**, never on frame time.
 - **Wait mode** = a barrier on the clock at the next unplayed chord. The clock clamps to the barrier (it doesn't overshoot), and the scheduler holds accompaniment notes at the barrier until the chord is played.
+- **The song's recording follows the transport.** A map's audio clips are scheduled on `TransportClock` with `toCtxTime()`, like the accompaniment, and played from a copy stretched to the game speed (pitch kept). A clip that drifts more than 40 ms off the transport (the audio clock can stall) is restarted in the right place. In wait mode the recording fades out at the barrier and picks up from it when the chord is played; play the chord in time and it never stops.
 
 ## Scoring
 
@@ -76,10 +79,37 @@ These follow the decided rules: a note you never hit breaks the combo, and an ea
 
 Grades: SS = 100%, S ≥ 95% with no misses, A ≥ 90%, B ≥ 80%, C ≥ 70%, else D.
 
+Personal bests come only from runs at 100% speed or faster with wait mode off. Each song keeps one per hand choice (Left, Right, Both), shown in song select with its grade on the song's row. Slower and wait-mode runs count as plays and show as your last practice run. Bests follow a song's notes, not its file: re-importing a song keeps its best, and editing its notes starts a new one.
+
 ## Not in the spike yet
 
 - Calibration screen (an input-offset slider stands in for now)
 - Note-off judging for held notes (only note starts are judged)
-- Soundfont instruments for non-piano accompaniment (everything plays on the grand piano)
-- `AudioTrackClock` and the hybrid audio layer
-- Song library in IndexedDB, song select, editor (phases 2–3)
+- Per-part instruments for accompaniment (every part plays on the one chosen sound)
+- `AudioTrackClock` (a clock that follows the audio file): the transport stays the master and the recording is scheduled on it
+- Cover images and a player profile
+- More bundled songs: the library ships with the Bach demo, and you can import `.mid` files
+
+## Studio (map editor)
+
+The **Studio** tab opens on your maps, kept in this browser. **New map** starts an empty one, **Import** starts one from a `.mid` or a `.klavi.json`, and clicking a map opens it in the editor (its ⋯ menu duplicates, exports or deletes it). **Edit in Studio** on song select copies a song into a new map. The editor is a piano roll with the song's audio on a track above the notes, and it saves as you go.
+
+- **Record**: press `R`, and after a one-bar count-in play along on your MIDI keyboard (or the computer keyboard). Notes land where you played them, and the take comes in selected so `Q` snaps it to the grid.
+- **Two cursors, like Reaper**: the violet start marker (click the bar numbers) is where playback and recording begin; the play cursor moves while playing and jumps back to the start marker when you stop, so you can retake. `Shift+Space` pauses where you are instead.
+- **Place**: click the grid to add a note, drag right to set its length. Drag notes to move them, drag their right edge to resize, right-click to delete.
+- **Grid and metronome** follow the map's tempo and time signature. Set the tempo by typing it or with Tap. Changing it keeps notes on their beats.
+- **Audio track**: load an MP3/OGG/WAV, drag the clip to line its beats up with the grid, drag its ends to trim, Alt+drag an end (or type a speed) to stretch it. Speed changes keep the pitch (time-stretched in a worker). Split (`B`) and delete clips to make a shorter version.
+- **Play it** loads the map in the game, with its recording: it plays along with the notes at any speed, pauses with the game, and waits with wait mode. **Export** downloads a `.klavi.json` (the audio file stays separate). Each map, audio included, is kept in the browser.
+
+```
+src/engine/editor/
+  Editor.ts            composition root: transport, recording, pointer gestures, shortcuts
+  EditorView.ts        canvas piano roll (ruler, audio lane, notes, keys)
+  doc.ts               immutable editor doc + edit operations (notes in ticks, clips in ms)
+  history.ts           undo/redo over doc snapshots, drag gestures as one step
+  grid.ts              bars, beats and snapping over meter changes
+  Metronome.ts         lookahead click scheduler
+  AudioTrackPlayer.ts  plays audio clips on the transport, holding at wait mode's barrier (editor and game)
+  AudioSource.ts       decoded file, waveform peaks, stretched copies (worker)
+src/engine/audio/timeStretch.ts   pitch-preserving time stretch (WSOLA)
+```

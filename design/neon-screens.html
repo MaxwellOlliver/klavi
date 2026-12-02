@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Klavi: neon screens</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #151515; color: #ddd; font: 14px/1.4 system-ui, sans-serif; padding: 24px; }
+  h2.label { font: 600 13px system-ui; letter-spacing: .14em; text-transform: uppercase; color: #9a9a9a; margin: 0 0 10px; }
+  .wrap { margin-bottom: 36px; }
+  body.only { padding: 0; overflow: hidden; }
+  body.only .wrap { display: none; }
+  body.only .wrap.shown { display: block; margin: 0; }
+  body.only h2.label { display: none; }
+
+  .screen {
+    --cy: #22e8ff; --mg: #ff2bd6; --vi: #8b5cff; --mute: #7a7aa3; --soft: #a9a9cc;
+    width: 1180px; height: 640px; position: relative; overflow: hidden; border-radius: 6px;
+    background: #030308; color: #e9e9f5; font-family: 'Outfit', system-ui, sans-serif; font-size: 14px;
+  }
+  .abs { position: absolute; }
+  .label-k { display: block; font-size: 11px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; color: var(--mute); }
+  .glow-line { position: absolute; left: 0; right: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--cy), var(--mg)); box-shadow: 0 0 10px var(--cy), 0 0 18px rgba(255,43,214,.5); }
+  kbd { font: 600 11px 'Outfit'; color: #cfcfe8; background: rgba(255,255,255,.08); border-radius: 4px; padding: 1px 6px; margin-right: 6px; }
+
+  /* ── Song select ───────────────────────────── */
+  .bg-glow { position: absolute; width: 760px; height: 760px; border-radius: 50%; filter: blur(130px); transition: background-color .6s; }
+  .bg-glow.one { left: -260px; top: -320px; opacity: .32; }
+  .bg-glow.two { right: -300px; bottom: -420px; opacity: .18; background: var(--mg); }
+  .floor { position: absolute; left: -40%; right: -40%; bottom: 0; height: 300px; transform-origin: 50% 100%; transform: perspective(260px) rotateX(58deg);
+    background-image: linear-gradient(rgba(255,43,214,.32) 1px, transparent 1px), linear-gradient(90deg, rgba(139,92,255,.3) 1px, transparent 1px);
+    background-size: 46px 46px; -webkit-mask-image: linear-gradient(0deg, #000 5%, transparent 80%); mask-image: linear-gradient(0deg, #000 5%, transparent 80%); opacity: .28; }
+
+  .topbar { position: absolute; left: 0; right: 0; top: 0; height: 68px; display: flex; align-items: center; gap: 40px; padding: 0 40px; z-index: 5; }
+  .logo { font: 900 19px 'Orbitron'; letter-spacing: .3em; color: #fff; text-shadow: 0 0 8px rgba(34,232,255,.8), 0 0 22px rgba(255,43,214,.45); }
+  .nav { display: flex; gap: 30px; font-size: 15px; font-weight: 500; }
+  .nav span { position: relative; padding: 6px 0; color: var(--mute); cursor: pointer; }
+  .nav .on { color: #fff; }
+  .nav .on .glow-line { bottom: -2px; }
+  .spacer { flex: 1; }
+  .profile { display: flex; align-items: center; gap: 12px; }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; padding: 2px; background: conic-gradient(var(--cy), var(--vi), var(--mg), var(--cy)); box-shadow: 0 0 14px rgba(34,232,255,.35); }
+  .avatar div { width: 100%; height: 100%; border-radius: 50%; background: #0c0c18; display: grid; place-items: center; color: #cfd0ef; }
+  .pname { font-weight: 600; font-size: 14px; line-height: 1.15; }
+  .pmeta { font-size: 12px; color: var(--mute); }
+  .xp { width: 92px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.08); margin-top: 5px; overflow: hidden; }
+  .xp i { display: block; width: 62%; height: 100%; background: linear-gradient(90deg, var(--cy), var(--mg)); }
+  .iconbtn { color: var(--mute); display: grid; place-items: center; }
+
+  .detail { position: absolute; left: 56px; top: 112px; width: 520px; z-index: 3; }
+  .kicker { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; letter-spacing: .24em; text-transform: uppercase; color: var(--cy); text-shadow: 0 0 8px rgba(34,232,255,.5); }
+  .eqicon { display: flex; gap: 2px; align-items: flex-end; height: 12px; }
+  .eqicon i { width: 3px; height: 4px; background: var(--cy); border-radius: 1px; box-shadow: 0 0 6px var(--cy); animation: eq .8s ease-in-out infinite alternate; }
+  .eqicon i:nth-child(2) { animation-delay: -.3s; } .eqicon i:nth-child(3) { animation-delay: -.55s; } .eqicon i:nth-child(4) { animation-delay: -.15s; }
+  @keyframes eq { to { height: 12px; } }
+  .title { margin: 16px 0 6px; font: 800 48px/1.04 'Outfit'; letter-spacing: -.015em; color: #fff; }
+  .sub { font-size: 17px; color: var(--soft); }
+  .stats { display: flex; gap: 36px; margin-top: 28px; }
+  .stat .v { display: block; margin-top: 4px; font-size: 20px; font-weight: 500; color: #fff; font-variant-numeric: tabular-nums; }
+  .bars { display: inline-flex; gap: 3px; vertical-align: 1px; }
+  .bars i { width: 6px; height: 16px; border-radius: 2px; background: rgba(255,255,255,.1); }
+  .fit { margin-top: 18px; display: flex; align-items: center; gap: 9px; font-size: 14px; color: #9ff0c4; }
+  .fit::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #5cf2a0; box-shadow: 0 0 8px #5cf2a0; }
+  .fit.no { color: #ffa0e4; }
+  .fit.no::before { background: var(--mg); box-shadow: 0 0 8px var(--mg); }
+  .best { display: flex; align-items: center; gap: 18px; margin-top: 28px; min-height: 52px; }
+  .grade { font: 900 50px/1 'Orbitron'; background: linear-gradient(180deg, #fff, var(--cy)); -webkit-background-clip: text; color: transparent; filter: drop-shadow(0 0 12px rgba(34,232,255,.5)); }
+  .best .v { font-size: 22px; font-weight: 600; color: #fff; }
+  .best .k { font-size: 13px; color: var(--mute); }
+  .opts { display: flex; gap: 40px; margin-top: 30px; }
+  .opt .label-k { margin-bottom: 8px; }
+  .choices { display: flex; gap: 18px; font-size: 15px; font-weight: 500; }
+  .choices b { position: relative; font-weight: 500; color: var(--mute); padding-bottom: 5px; }
+  .choices b.on { color: #fff; text-shadow: 0 0 10px rgba(34,232,255,.55); }
+  .choices b.on .glow-line { bottom: 0; }
+  .choices b.arr { color: #55557a; }
+  .switch { position: relative; display: inline-block; width: 38px; height: 21px; border-radius: 11px; margin-top: 1px; background: linear-gradient(90deg, var(--vi), var(--mg)); box-shadow: 0 0 12px rgba(255,43,214,.45); }
+  .switch::after { content: ''; position: absolute; right: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: #fff; }
+  .playbtn { margin-top: 38px; display: inline-flex; align-items: center; gap: 16px; padding: 15px 38px; border: 0; border-radius: 999px; cursor: pointer;
+    background: linear-gradient(90deg, var(--cy), var(--mg)); color: #06060c; font: 700 17px 'Outfit'; letter-spacing: .14em; text-transform: uppercase;
+    box-shadow: 0 0 24px rgba(34,232,255,.45), 0 0 48px rgba(255,43,214,.25); }
+  .playbtn kbd { background: rgba(0,0,0,.16); color: #06060c; margin: 0; letter-spacing: .04em; }
+
+  .listhead { position: absolute; left: 640px; right: 48px; top: 96px; display: flex; align-items: center; gap: 24px; z-index: 4; }
+  .search { flex: 1; display: flex; align-items: center; gap: 10px; padding: 8px 0; color: var(--mute); font-size: 14px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .sort { display: flex; gap: 18px; font-size: 14px; }
+  .list { position: absolute; left: 610px; right: 0; top: 140px; bottom: 46px; overflow: hidden;
+    -webkit-mask-image: linear-gradient(180deg, transparent 4%, #000 20%, #000 82%, transparent 98%); mask-image: linear-gradient(180deg, transparent 4%, #000 20%, #000 82%, transparent 98%); }
+  .item { position: absolute; left: 30px; right: 48px; top: 0; height: 66px; display: flex; align-items: center; gap: 16px; padding: 0 20px; border-radius: 16px; cursor: pointer;
+    transition: transform .4s cubic-bezier(.2,.8,.2,1), opacity .4s, background-color .4s; }
+  .item .art { width: 80px; height: 45px; flex: none; border-radius: 8px; background-size: cover; background-position: center; transition: width .4s, height .4s, box-shadow .4s; }
+  .hero { position: absolute; left: 0; top: 0; width: 720px; height: 640px; background-size: cover; background-position: center; opacity: .6; filter: blur(7px) saturate(1.2);
+    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 25% 40%, #000 30%, transparent 75%); mask-image: radial-gradient(ellipse 90% 80% at 25% 40%, #000 30%, transparent 75%); }
+  .hero.swap { animation: heroIn .5s ease-out; }
+  @keyframes heroIn { from { opacity: 0; } }
+  .hero-shade { position: absolute; left: 0; top: 0; width: 720px; height: 640px; background: linear-gradient(90deg, rgba(3,3,8,.6), rgba(3,3,8,.3) 70%, transparent); }
+  .screen:not(.has-cover) .hero, .screen:not(.has-cover) .hero-shade { display: none; }
+  .item .meta { flex: 1; min-width: 0; }
+  .item .t { font-size: 16px; font-weight: 600; color: #cfcfe6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: font-size .3s, color .3s; }
+  .item .c { font-size: 13px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .bars i { width: 4px; height: 11px; }
+  .item .len { width: 40px; text-align: right; font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
+  .item .g { width: 30px; text-align: center; font: 700 15px 'Orbitron'; }
+  .item.on { background-color: rgba(34,232,255,.07); }
+  .item.on::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: linear-gradient(180deg, var(--cy), var(--mg)); box-shadow: 0 0 10px var(--cy), 0 0 20px var(--mg); }
+  .item.on .t { color: #fff; font-size: 18px; }
+  .item.on .art { width: 96px; height: 54px; }
+  .hints { position: absolute; left: 56px; right: 48px; bottom: 16px; display: flex; gap: 24px; font-size: 12px; color: var(--mute); z-index: 4; }
+
+  /* ── Playfield (B, unchanged) ──────────────── */
+  .stage { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 30% at 50% 100%, rgba(139,92,255,.16), transparent 70%), #020206; }
+  .stage > * { position: absolute; }
+  .grid { left: -40%; right: -40%; height: 70%; transform-origin: 50% 100%; transform: perspective(260px) rotateX(58deg);
+    background-image: linear-gradient(rgba(255,43,214,.32) 1px, transparent 1px), linear-gradient(90deg, rgba(139,92,255,.3) 1px, transparent 1px);
+    background-size: 46px 46px; -webkit-mask-image: linear-gradient(0deg, #000 10%, transparent 85%); mask-image: linear-gradient(0deg, #000 10%, transparent 85%); opacity: .55; }
+  .eq { left: 0; right: 0; top: 0; height: 120px; display: flex; align-items: flex-start; gap: 3px; padding: 0 14px; opacity: .14; }
+  .eq i { flex: 1; background: linear-gradient(180deg, var(--mg), transparent); border-radius: 0 0 2px 2px; }
+  .lane { width: 1px; background: linear-gradient(180deg, transparent, rgba(139,92,255,.35)); }
+  .note { border-radius: 6px; }
+  .note.r { background: linear-gradient(180deg, rgba(34,232,255,.35), rgba(34,232,255,.85)); border: 1.5px solid #b6faff; box-shadow: 0 0 10px rgba(34,232,255,.8), 0 0 22px rgba(34,232,255,.35), inset 0 0 8px rgba(255,255,255,.45); }
+  .note.l { background: linear-gradient(180deg, rgba(255,43,214,.35), rgba(255,43,214,.85)); border: 1.5px solid #ffc4f4; box-shadow: 0 0 10px rgba(255,43,214,.8), 0 0 22px rgba(255,43,214,.35), inset 0 0 8px rgba(255,255,255,.45); }
+  .note.done { opacity: .22; box-shadow: none; }
+  .beam { background: linear-gradient(0deg, rgba(34,232,255,.45), rgba(34,232,255,.08) 55%, transparent); }
+  .beam.l { background: linear-gradient(0deg, rgba(255,43,214,.45), rgba(255,43,214,.08) 55%, transparent); }
+  .rail { left: 0; right: 0; height: 3px; background: #fff; box-shadow: 0 0 6px #fff, 0 0 14px var(--cy), 0 0 30px var(--mg); }
+  .key.w { background: linear-gradient(180deg, #2a2a42, #1a1a2c 80%, #222238); border-right: 1px solid #3a3a5c; border-radius: 0 0 5px 5px; box-shadow: inset 0 1px 0 rgba(255,255,255,.08), inset 0 -5px 0 rgba(139,92,255,.18); }
+  .key.b { background: linear-gradient(180deg, #08080f, #020205); border: 1px solid #34345a; border-top: none; border-radius: 0 0 4px 4px; box-shadow: 0 4px 8px rgba(0,0,0,.8); }
+  .key.w.pr { background: linear-gradient(180deg, #b6faff, var(--cy) 40%, #0aa4c2); box-shadow: 0 0 18px var(--cy), inset 0 -5px 0 rgba(0,0,0,.18); }
+  .key.w.pl { background: linear-gradient(180deg, #ffd0f6, var(--mg) 40%, #b0108f); box-shadow: 0 0 18px var(--mg), inset 0 -5px 0 rgba(0,0,0,.18); }
+  .combo { left: 0; right: 0; text-align: center; }
+  .combo .n { font: italic 900 82px/1 'Orbitron'; background: linear-gradient(90deg, var(--cy), #fff 50%, var(--mg)); -webkit-background-clip: text; color: transparent; filter: drop-shadow(0 0 10px rgba(34,232,255,.65)) drop-shadow(0 0 24px rgba(255,43,214,.45)); }
+  .combo .t { font: 700 13px 'Orbitron'; letter-spacing: .6em; color: #c9c9ee; margin-top: 4px; text-shadow: 0 0 8px var(--vi); }
+  .popup { transform: translate(-50%, -50%) rotate(-4deg); white-space: nowrap; font: italic 900 20px 'Orbitron'; letter-spacing: .08em; color: #eaffff; text-shadow: 0 0 4px var(--cy), 0 0 12px var(--cy), 0 0 26px var(--cy); }
+
+  /* ── Play HUD (minimal) ────────────────────── */
+  .progress { left: 0; right: 0; top: 0; height: 3px; background: rgba(255,255,255,.05); z-index: 6; }
+  .progress i { display: block; width: 24%; height: 100%; background: linear-gradient(90deg, var(--cy), var(--mg)); box-shadow: 0 0 10px var(--cy), 0 0 16px var(--mg); }
+  .hud-song { left: 30px; top: 24px; z-index: 6; }
+  .hud-song .t { font-size: 17px; font-weight: 600; color: #fff; }
+  .hud-song .c { font-size: 13px; color: var(--mute); }
+  .hud-song .mods { display: flex; gap: 14px; margin-top: 10px; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--cy); text-shadow: 0 0 8px rgba(34,232,255,.5); }
+  .hud-song .mods span + span { color: var(--mg); text-shadow: 0 0 8px rgba(255,43,214,.5); }
+  .hud-score { right: 30px; top: 22px; text-align: right; z-index: 6; }
+  .hud-score .p { font: 700 26px 'Orbitron'; color: #fff; text-shadow: 0 0 10px rgba(34,232,255,.6); }
+  .hud-score .a { font: 600 14px 'Orbitron'; color: var(--cy); letter-spacing: .06em; }
+  .hud-score .esc { margin-top: 10px; font-size: 12px; color: var(--mute); }
+
+  /* ── Pause ─────────────────────────────────── */
+  .pause { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(ellipse 55% 65% at 50% 46%, rgba(8,8,20,.55), rgba(2,2,6,.88)); -webkit-backdrop-filter: blur(9px) saturate(.8); backdrop-filter: blur(9px) saturate(.8); }
+  .pause .kicker { justify-content: center; }
+  .pause .ptitle { margin-top: 14px; font: 800 40px/1.1 'Outfit'; color: #fff; letter-spacing: -.01em; }
+  .pause .psub { font-size: 16px; color: var(--soft); margin-top: 4px; }
+  .pstats { display: flex; gap: 46px; margin-top: 30px; }
+  .pstats .v { display: block; margin-top: 4px; font: 700 20px 'Orbitron'; color: #fff; }
+  .pstats .v.c { color: var(--cy); text-shadow: 0 0 8px rgba(34,232,255,.5); }
+  .pmenu { margin-top: 42px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .mi { position: relative; padding: 9px 56px; font-size: 22px; font-weight: 500; color: var(--mute); letter-spacing: .01em; }
+  .mi.on { color: #fff; text-shadow: 0 0 12px rgba(34,232,255,.85), 0 0 30px rgba(255,43,214,.4); }
+  .mi.on::before, .mi.on::after { content: ''; position: absolute; top: 50%; width: 30px; height: 2px; border-radius: 2px; }
+  .mi.on::before { left: 6px; background: linear-gradient(90deg, transparent, var(--cy)); box-shadow: 0 0 8px var(--cy); }
+  .mi.on::after { right: 6px; background: linear-gradient(90deg, var(--mg), transparent); box-shadow: 0 0 8px var(--mg); }
+  .prow { display: flex; gap: 34px; margin: 10px 0 8px; font-size: 15px; color: var(--mute); }
+  .prow b { font-weight: 500; color: #e9e9f5; }
+  .prow .arr { color: #55557a; margin: 0 6px; }
+  .prow .on-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin: 0 6px 1px 4px; background: var(--mg); box-shadow: 0 0 8px var(--mg); }
+  .phint { position: absolute; bottom: 22px; left: 0; right: 0; display: flex; justify-content: center; gap: 24px; font-size: 12px; color: var(--mute); }
+
+  /* ── Buttons shared by Studio and the editor ── */
+  .btn1, .btn2 { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 10px 20px; font: 600 14px 'Outfit'; letter-spacing: .03em; cursor: pointer; }
+  .btn1 { background: var(--primary); color: var(--on-primary); }
+  .screen:not(.solid) .btn1 { background: linear-gradient(90deg, var(--cy), var(--mg)); color: #06060c; box-shadow: 0 0 18px rgba(34,232,255,.4); }
+  .btn2 { background: rgba(255,255,255,.07); color: #e9e9f5; }
+  .btn1 svg, .btn2 svg { display: block; }
+
+  /* ── Studio ────────────────────────────────── */
+  .studio-head { position: absolute; left: 56px; right: 56px; top: 100px; display: flex; align-items: flex-end; gap: 12px; z-index: 3; }
+  .studio-head h1 { margin: 0; font: 800 40px/1 'Outfit'; letter-spacing: -.01em; color: #fff; }
+  .studio-head .sub { margin-top: 8px; font-size: 14px; color: var(--mute); }
+  .filters { position: absolute; left: 56px; right: 56px; top: 180px; display: flex; align-items: center; gap: 24px; z-index: 3; }
+  .filters .search { flex: 0 0 280px; }
+  .cards { position: absolute; left: 56px; right: 56px; top: 226px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px 24px; z-index: 3; }
+  .card { cursor: pointer; min-width: 0; }
+  .card .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background-size: cover; transition: transform .2s, box-shadow .2s; }
+  .card:hover .thumb, .card.hover .thumb { transform: translateY(-3px); box-shadow: 0 12px 30px -12px var(--primary); }
+  .card .badge { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 999px; background: rgba(3,3,8,.5); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #fff; }
+  .card .more { position: absolute; right: 8px; top: 6px; color: #fff; opacity: 0; transition: opacity .2s; }
+  .card .open { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgba(3,3,8,.42); opacity: 0; transition: opacity .2s; font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #fff; }
+  .card:hover .open, .card.hover .open, .card:hover .more, .card.hover .more { opacity: 1; }
+  .card .ct { margin-top: 12px; font-size: 15px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .cm { margin-top: 2px; font-size: 12.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ── Editor ────────────────────────────────── */
+  .edhead { position: absolute; left: 0; right: 0; top: 0; height: 58px; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #05050c; }
+  .back { display: flex; align-items: center; gap: 2px; padding-right: 6px; font-size: 14px; color: var(--mute); cursor: pointer; }
+  .edtitle { font: 700 18px 'Outfit'; color: #fff; }
+  .saved { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--mute); }
+  .saved::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #5cf2a0; }
+  .ic { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: #cfcfe6; cursor: pointer; }
+  .ic.on { color: var(--primary); }
+  .ic.playc { background: var(--primary); color: var(--on-primary); border-radius: 50%; }
+  .edtools { position: absolute; left: 0; right: 0; top: 58px; height: 50px; display: flex; align-items: center; gap: 28px; padding: 0 24px; background: #0a0a16; }
+  .edtools .choices b { padding-bottom: 3px; }
+  .tgroup { display: flex; align-items: center; gap: 6px; }
+  .recbtn { display: flex; align-items: center; gap: 7px; margin-left: 2px; padding: 6px 13px; border-radius: 999px; background: rgba(255,84,112,.12); color: #ff8095; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .recbtn i { width: 9px; height: 9px; border-radius: 50%; background: #ff5470; }
+  .pos { margin-left: 12px; font-size: 15px; font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; }
+  .pos small { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--mute); }
+  .tlabel { font-size: 13.5px; color: var(--mute); }
+  .tlabel.on { color: #fff; }
+  .tsel { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #fff; }
+  .caret { color: var(--mute); font-size: 11px; margin-left: -4px; }
+  .roll { position: absolute; left: 0; top: 108px; width: 880px; height: 532px; overflow: hidden; background: #05050c; }
+  .roll > * { position: absolute; }
+  .r-row { background: rgba(0,0,0,.35); }
+  .r-cline { height: 1px; background: rgba(139,92,255,.24); }
+  .r-beat { width: 1px; background: rgba(255,255,255,.035); }
+  .r-beat.bar { background: rgba(255,255,255,.11); }
+  .r-ruler { background: #080812; }
+  .r-num { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+  .r-audio { background: rgba(255,255,255,.02); }
+  .r-alabel { display: flex; align-items: center; justify-content: center; background: #080812; font-size: 10px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+  .r-clip { display: flex; align-items: center; gap: 1px; padding: 12px 6px 4px; border-radius: 6px; overflow: hidden; background: rgba(139,92,255,.16); }
+  .r-clip .name { position: absolute; left: 8px; top: 2px; font-size: 10.5px; color: #d8ccff; }
+  .r-clip i { flex: 1; border-radius: 1px; background: rgba(190,170,255,.7); }
+  .r-drop { display: flex; align-items: center; padding-left: 14px; font-size: 12.5px; color: var(--mute); }
+  .r-key.w { display: flex; align-items: center; justify-content: flex-end; padding-right: 6px; background: linear-gradient(90deg, #1b1b2c, #2a2a42); box-shadow: inset 0 -1px 0 #11111b; font-size: 9.5px; color: #8a8ab0; }
+  .r-key.b { z-index: 2; border-radius: 0 3px 3px 0; background: #040407; }
+  .r-note { z-index: 3; border-radius: 3px; }
+  .r-note.r { background: var(--cy); box-shadow: 0 0 8px rgba(34,232,255,.5); }
+  .r-note.l { background: var(--mg); box-shadow: 0 0 8px rgba(255,43,214,.5); }
+  .r-note.sel { box-shadow: 0 0 0 1.5px #fff, 0 0 10px rgba(255,255,255,.35); }
+  .r-head { z-index: 5; width: 2px; background: var(--primary); box-shadow: 0 0 8px var(--primary); }
+  .r-start { z-index: 6; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid var(--primary); }
+  .r-hint { z-index: 4; display: grid; place-items: center; text-align: center; font-size: 15px; line-height: 1.6; color: var(--soft); }
+  .r-hint b { display: block; margin-bottom: 6px; font-size: 22px; font-weight: 700; color: #fff; }
+  .props { position: absolute; right: 0; top: 108px; width: 300px; bottom: 0; display: flex; flex-direction: column; gap: 20px; padding: 20px 24px; background: #07070f; overflow: hidden; }
+  .props .label-k { margin-bottom: 4px; }
+  .field { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 0; font-size: 14px; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .field > span:first-child { color: var(--mute); }
+  .field b { font-weight: 500; color: #e9e9f5; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .field b.ph { color: #55557a; }
+  .tap { margin-left: 10px; font-size: 13px; font-weight: 600; color: var(--primary); }
+  .drop { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
+
+  /* ── Variant: one solid primary, no glow on buttons and controls ── */
+  .screen { --primary: #8b5cff; --on-primary: #ffffff; }
+  .solid .glow-line { background: var(--primary); box-shadow: none; }
+  .solid .choices b.on { text-shadow: none; }
+  .solid .playbtn { background: var(--primary); color: var(--on-primary); box-shadow: none; }
+  .solid .playbtn kbd { background: rgba(0,0,0,.14); color: var(--on-primary); }
+  .solid .switch { background: var(--primary); box-shadow: none; }
+  .solid .switch::after { background: var(--on-primary); }
+  .solid .avatar { background: var(--primary); box-shadow: none; }
+  .solid .xp i { background: var(--primary); }
+  .solid .kicker { color: var(--primary); text-shadow: none; }
+  .solid .eqicon i { background: var(--primary); box-shadow: none; }
+  .solid .bars i { box-shadow: none !important; }
+  .solid .fit::before { box-shadow: none; }
+  .solid .item.on { background-color: color-mix(in srgb, var(--primary) 8%, transparent); }
+  .solid .item.on::before { background: var(--primary); box-shadow: none; }
+  .solid .progress i { background: var(--primary); box-shadow: 0 0 6px var(--primary); }
+  .solid .hud-song .mods span { color: var(--primary); text-shadow: none; }
+  .solid .hud-song .mods span + span { color: var(--soft); }
+  .solid .hud-score .a { color: var(--primary); }
+  .solid .pstats .v.c { color: var(--primary); text-shadow: none; }
+  .solid .mi.on { text-shadow: none; }
+  .solid .mi.on::before, .solid .mi.on::after { background: var(--primary); box-shadow: none; }
+  .solid .prow .on-dot { background: var(--primary); box-shadow: none; }
+
+  .tweak { display: flex; align-items: center; gap: 10px; margin: 0 0 22px; font: 500 13px system-ui; color: #aaa; }
+  .tweak button { font: inherit; color: #ccc; background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  .tweak button.on { background: #f2f2f2; color: #111; border-color: #f2f2f2; }
+  .tweak .sw { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+  .tweak .sw.on { border-color: #fff; }
+  .tweak .gap { width: 14px; }
+  body.only .tweak { display: none; }
+</style>
+</head>
+<body>
+
+<div class="tweak" id="tweak">
+  <span>Primary</span>
+  <button data-mode="gradient">Gradient</button><button data-mode="solid">Solid</button>
+  <span class="gap"></span><span>Colour</span>
+  <button class="sw" data-c="cyan" style="background:#22e8ff" aria-label="Cyan"></button>
+  <button class="sw" data-c="violet" style="background:#8b5cff" aria-label="Violet"></button>
+  <button class="sw" data-c="magenta" style="background:#ff2bd6" aria-label="Magenta"></button>
+</div>
+
+<div class="wrap" id="select-wrap">
+  <h2 class="label">1 · Song select (scroll, arrow keys or click to choose; the preview follows)</h2>
+  <div class="screen" id="select">
+    <div class="bg-glow one" id="glow"></div>
+    <div class="bg-glow two"></div>
+    <div class="hero" id="hero"></div>
+    <div class="hero-shade"></div>
+    <div class="floor"></div>
+    <div data-topbar="play"></div>
+
+    <section class="detail">
+      <div class="kicker"><span class="eqicon"><i></i><i></i><i></i><i></i></span>Now previewing</div>
+      <h1 class="title" id="d-title"></h1>
+      <div class="sub" id="d-sub"></div>
+      <div class="stats">
+        <div class="stat"><span class="label-k">Length</span><span class="v" id="d-len"></span></div>
+        <div class="stat"><span class="label-k">Tempo</span><span class="v" id="d-bpm"></span></div>
+        <div class="stat"><span class="label-k">Notes</span><span class="v" id="d-notes"></span></div>
+        <div class="stat"><span class="label-k">Difficulty</span><span class="v" id="d-diff"></span></div>
+      </div>
+      <div class="fit" id="d-fit"></div>
+      <div class="best" id="d-best"></div>
+      <div class="opts">
+        <div class="opt"><span class="label-k">Hands</span><div class="choices"><b>Left</b><b class="on">Right<i class="glow-line"></i></b><b>Both</b></div></div>
+        <div class="opt"><span class="label-k">Speed</span><div class="choices"><b class="arr">&lsaquo;</b><b class="on">75%<i class="glow-line"></i></b><b class="arr">&rsaquo;</b></div></div>
+        <div class="opt"><span class="label-k">Wait mode</span><span class="switch"></span></div>
+      </div>
+      <button class="playbtn">Play <kbd>Enter</kbd></button>
+    </section>
+
+    <div class="listhead">
+      <div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search songs and composers</div>
+      <div class="sort choices"><b class="on">All<i class="glow-line"></i></b><b>Recent</b><b>Favourites</b></div>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="hints"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd>Choose</span><span><kbd>Enter</kbd>Play</span><span><kbd>Ctrl</kbd><kbd>F</kbd>Search</span><span class="spacer"></span><span id="count"></span></div>
+  </div>
+</div>
+
+<div class="wrap" id="play-wrap">
+  <h2 class="label">2 · Play (only the playfield)</h2>
+  <div class="screen" id="play"></div>
+</div>
+
+<div class="wrap" id="pause-wrap">
+  <h2 class="label">3 · Pause</h2>
+  <div class="screen" id="pause"></div>
+</div>
+
+<div class="wrap" id="studio-wrap">
+  <h2 class="label">4 · Studio (New map, or click a map, to open the editor)</h2>
+  <div class="screen" id="studio">
+    <div class="bg-glow one" style="background-color: #8b5cff; opacity: .16"></div>
+    <div class="floor"></div>
+    <div data-topbar="studio"></div>
+    <div class="studio-head">
+      <div><h1>Studio</h1><div class="sub" id="map-count"></div></div>
+      <div class="spacer"></div>
+      <button class="btn2" title="Open a .mid or .klavi.json file"><span data-icon="upload"></span>Import</button>
+      <button class="btn1" data-new><span data-icon="plus"></span>New map</button>
+    </div>
+    <div class="filters">
+      <div class="choices"><b class="on">Recent<i class="glow-line"></i></b><b>Name</b></div>
+      <div class="spacer"></div>
+      <div class="search"><span data-icon="search"></span>Search your maps</div>
+    </div>
+    <div class="cards" id="cards"></div>
+  </div>
+</div>
+
+<div class="wrap" id="editor-wrap">
+  <h2 class="label">5 · Editor</h2>
+  <div class="screen" id="editor">
+    <header class="edhead">
+      <span class="back" data-go="studio"><span data-icon="back"></span>Studio</span>
+      <span class="edtitle" id="ed-title"></span>
+      <span class="saved">Saved</span>
+      <div class="spacer"></div>
+      <span class="ic" data-icon="undo" title="Undo"></span>
+      <span class="ic" data-icon="redo" title="Redo"></span>
+      <button class="btn2">Export</button>
+      <button class="btn1"><span data-icon="play"></span>Play it</button>
+    </header>
+    <div class="edtools">
+      <div class="choices"><b class="on">Record<i class="glow-line"></i></b><b>Place</b></div>
+      <div class="tgroup">
+        <span class="ic" data-icon="start" title="Start marker to the beginning"></span>
+        <span class="ic playc" data-icon="play" title="Play"></span>
+        <span class="recbtn"><i></i>Rec</span>
+        <span class="pos" id="ed-pos"></span>
+      </div>
+      <div class="tgroup"><span class="ic on" data-icon="metronome" title="Metronome"></span><span class="tlabel on">Count-in</span></div>
+      <div class="tsel"><span class="label-k">Grid</span>1/16<span class="caret">&#9662;</span></div>
+      <div class="tsel"><span class="label-k">Hand</span><div class="choices"><b class="on">Auto<i class="glow-line"></i></b><b>L</b><b>R</b></div></div>
+      <div class="spacer"></div>
+      <span class="ic" data-icon="zoomOut" title="Zoom out"></span>
+      <span class="ic" data-icon="zoomIn" title="Zoom in"></span>
+    </div>
+    <div class="roll" id="roll"></div>
+    <aside class="props" id="props"></aside>
+  </div>
+</div>
+
+<script>
+  const only = /^#(select|play|pause|studio|editor)$/.exec(location.hash);
+  if (only) { document.body.classList.add('only'); document.getElementById(only[1] + '-wrap').classList.add('shown'); }
+
+  // Primary style switch (?gradient and ?c=violet|magenta pick it in single-screen view).
+  const PRIMARY = { cyan: ['#22e8ff', '#06060c'], violet: ['#8b5cff', '#ffffff'], magenta: ['#ff2bd6', '#16000f'] };
+  const params = new URLSearchParams(location.search);
+  const tweak = { mode: params.has('gradient') ? 'gradient' : 'solid', color: PRIMARY[params.get('c')] ? params.get('c') : 'violet' };
+  function applyTweak() {
+    for (const s of document.querySelectorAll('.screen')) {
+      s.classList.toggle('solid', tweak.mode === 'solid');
+      s.style.setProperty('--primary', PRIMARY[tweak.color][0]);
+      s.style.setProperty('--on-primary', PRIMARY[tweak.color][1]);
+    }
+    for (const b of document.querySelectorAll('#tweak [data-mode]')) b.classList.toggle('on', b.dataset.mode === tweak.mode);
+    for (const b of document.querySelectorAll('#tweak [data-c]')) b.classList.toggle('on', b.dataset.c === tweak.color);
+  }
+  document.getElementById('tweak').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.mode) tweak.mode = b.dataset.mode;
+    if (b.dataset.c) { tweak.color = b.dataset.c; tweak.mode = 'solid'; }
+    applyTweak();
+  });
+  applyTweak();
+
+  /* ── Song select ───────────────────────────── */
+  /** Cover image used by a few songs; until the file exists they show their gradient. */
+  const COVER = 'covers/call-of-silence.jpg';
+  const SONGS = [
+    { t: 'Minuet in G major', c: 'C. Petzold', w: 'BWV Anh. 114', len: '1:50', bpm: 112, notes: 96, diff: 1, hue: 170, fit: true, best: { g: 'SS', acc: 100, pts: 28800, plays: 14 } },
+    { t: 'Gymnopédie No. 1', c: 'Erik Satie', w: '', len: '3:05', bpm: 72, notes: 210, diff: 2, hue: 255, fit: true, cover: COVER, best: { g: 'S', acc: 96.1, pts: 58400, plays: 9 } },
+    { t: 'Prelude in C major', c: 'J. S. Bach', w: 'BWV 846', len: '2:20', bpm: 66, notes: 544, diff: 2, hue: 188, fit: true, best: { g: 'A', acc: 92.4, pts: 141250, plays: 6 } },
+    { t: 'Für Elise', c: 'L. van Beethoven', w: 'WoO 59', len: '2:55', bpm: 72, notes: 620, diff: 3, hue: 318, fit: true, best: { g: 'B', acc: 84.7, pts: 132900, plays: 4 } },
+    { t: 'Canon in D', c: 'J. Pachelbel', w: '', len: '4:45', bpm: 60, notes: 880, diff: 3, hue: 200, fit: true, best: null },
+    { t: 'Prelude in E minor', c: 'F. Chopin', w: 'Op. 28 No. 4', len: '2:10', bpm: 60, notes: 310, diff: 2, hue: 270, fit: true, best: { g: 'A', acc: 90.8, pts: 71200, plays: 3 } },
+    { t: 'Nocturne in E♭ major', c: 'F. Chopin', w: 'Op. 9 No. 2', len: '4:30', bpm: 66, notes: 1040, diff: 4, hue: 290, fit: false, keys: 76, cover: COVER, best: null },
+    { t: 'Clair de lune', c: 'C. Debussy', w: 'Suite bergamasque', len: '5:10', bpm: 66, notes: 1210, diff: 4, hue: 215, fit: false, keys: 76, cover: COVER, best: null },
+    { t: 'Arabesque No. 1', c: 'C. Debussy', w: '', len: '4:20', bpm: 120, notes: 1380, diff: 4, hue: 180, fit: true, best: null },
+    { t: 'The Entertainer', c: 'S. Joplin', w: '', len: '3:40', bpm: 80, notes: 1420, diff: 4, hue: 330, fit: true, best: { g: 'C', acc: 74.2, pts: 210300, plays: 2 } },
+    { t: 'Rondo alla turca', c: 'W. A. Mozart', w: 'K. 331', len: '3:30', bpm: 132, notes: 1690, diff: 5, hue: 300, fit: true, best: null },
+    { t: 'Maple Leaf Rag', c: 'S. Joplin', w: '', len: '3:15', bpm: 100, notes: 1860, diff: 5, hue: 345, fit: true, best: null },
+  ];
+  const diffColor = (d) => (d <= 2 ? '#22e8ff' : d === 3 ? '#8b5cff' : '#ff2bd6');
+  const gradeColor = (g) => (g === 'SS' || g === 'S' ? '#ffe27a' : g === 'A' ? '#22e8ff' : g === 'B' ? '#8b5cff' : '#ff8ad8');
+  const bars = (d) => `<span class="bars">${[1, 2, 3, 4, 5].map((i) => `<i style="${i <= d ? `background:${diffColor(d)};box-shadow:0 0 6px ${diffColor(d)}` : ''}"></i>`).join('')}</span>`;
+  /**
+   * A song's thumbnail: its cover image when the map has one, otherwise a
+   * gradient in the song's own hue. Only a real cover becomes the backdrop.
+   */
+  const gradientFor = (s) => `linear-gradient(135deg, hsl(${s.hue} 100% 62%), hsl(${s.hue + 50} 100% 52%))`;
+  const thumbFor = (s) => (s.cover ? `url(${s.cover}), ${gradientFor(s)}` : gradientFor(s)); // the gradient shows if the image is missing
+  /** Covers that actually loaded; only those become the backdrop. */
+  const loadedCovers = new Set();
+
+  const list = document.getElementById('list');
+  const items = SONGS.map((s, i) => {
+    const el = document.createElement('div');
+    el.className = 'item';
+    el.innerHTML = `<div class="art" style="background-image:${thumbFor(s)}"></div>
+      <div class="meta"><div class="t">${s.t}</div><div class="c">${s.c}${s.w ? ' · ' + s.w : ''}</div></div>
+      ${bars(s.diff)}<div class="len">${s.len}</div>
+      <div class="g" style="color:${s.best ? gradeColor(s.best.g) : '#3d3d5c'};text-shadow:${s.best ? '0 0 10px ' + gradeColor(s.best.g) : 'none'}">${s.best ? s.best.g : '–'}</div>`;
+    el.addEventListener('click', () => select(i));
+    list.appendChild(el);
+    return el;
+  });
+  document.getElementById('count').textContent = `${SONGS.length} songs`;
+
+  let sel = 2;
+  function layout() {
+    const mid = list.clientHeight / 2;
+    items.forEach((el, i) => {
+      const d = i - sel;
+      const y = mid - 33 + d * 72 + Math.sign(d) * 10;
+      const x = Math.pow(Math.abs(d), 1.5) * 16;
+      el.style.transform = `translate(${x}px, ${y}px)`;
+      el.style.opacity = Math.max(0.12, 1 - Math.abs(d) * 0.17).toFixed(2);
+      el.classList.toggle('on', d === 0);
+      el.querySelector('.art').style.boxShadow = d === 0 ? `0 0 18px hsl(${SONGS[i].hue} 100% 60% / .6)` : 'none';
+    });
+  }
+  function select(i) {
+    sel = Math.max(0, Math.min(SONGS.length - 1, i));
+    const s = SONGS[sel];
+    document.getElementById('d-title').textContent = s.t;
+    document.getElementById('d-sub').textContent = s.w ? `${s.w} · ${s.c}` : s.c;
+    document.getElementById('d-len').textContent = s.len;
+    document.getElementById('d-bpm').textContent = `${s.bpm} bpm`;
+    document.getElementById('d-notes').textContent = s.notes.toLocaleString();
+    document.getElementById('d-diff').innerHTML = bars(s.diff);
+    const fit = document.getElementById('d-fit');
+    fit.className = 'fit' + (s.fit ? '' : ' no');
+    fit.textContent = s.fit ? 'Fits your 61-key keyboard' : `Needs ${s.keys} keys · yours has 61`;
+    document.getElementById('d-best').innerHTML = s.best
+      ? `<span class="grade" style="background-image:linear-gradient(180deg,#fff,${gradeColor(s.best.g)})">${s.best.g}</span><div><div class="v">${s.best.acc.toFixed(1)}%</div><div class="k">Personal best · ${s.best.pts.toLocaleString()} · played ${s.best.plays} times</div></div>`
+      : `<div><div class="v" style="color:#c9c9ee">Not played yet</div><div class="k">Your first run sets your best</div></div>`;
+    document.getElementById('glow').style.backgroundColor = `hsl(${s.hue} 100% 55%)`;
+    const hero = document.getElementById('hero');
+    screenSel.classList.toggle('has-cover', loadedCovers.has(s.cover));
+    hero.style.backgroundImage = s.cover ? `url(${s.cover})` : 'none';
+    hero.classList.remove('swap'); void hero.offsetWidth; hero.classList.add('swap');
+    layout();
+  }
+  const screenSel = document.getElementById('select');
+  for (const src of new Set(SONGS.map((s) => s.cover).filter(Boolean))) {
+    const probe = new Image();
+    probe.onload = () => { loadedCovers.add(src); if (SONGS[sel].cover === src) select(sel); };
+    probe.src = src;
+  }
+  screenSel.addEventListener('wheel', (e) => { e.preventDefault(); select(sel + Math.sign(e.deltaY)); }, { passive: false });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
+  });
+
+  /* ── Shared top bar and screen switching ───── */
+  const ICON = {
+    user: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+    gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  };
+  const svg = (d, size = 18, filled = false) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled ? 'currentColor' : 'none'}" stroke="${filled ? 'none' : 'currentColor'}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  Object.assign(ICON, {
+    start: svg('<path d="M6 5v14"/><path d="M18 6 9 12l9 6z"/>'),
+    play: svg('<path d="M8 5.5v13l11-6.5z"/>', 16, true),
+    undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
+    redo: svg('<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
+    metronome: svg('<path d="M8.5 4h7l3 16h-13z"/><path d="m12 15 5-7"/>'),
+    zoomOut: svg('<circle cx="11" cy="11" r="7"/><path d="M8 11h6"/><path d="m20 20-3.5-3.5"/>'),
+    zoomIn: svg('<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6"/><path d="m20 20-3.5-3.5"/>'),
+    plus: svg('<path d="M12 5v14M5 12h14"/>', 16),
+    upload: svg('<path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/>', 16),
+    search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', 16),
+    back: svg('<path d="m15 6-6 6 6 6"/>', 18),
+    dots: svg('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>', 20, true),
+    wave: svg('<path d="M4 12h1M8 8v8M12 5v14M16 9v6M20 11v2"/>', 13),
+    pencil: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 15),
+  });
+  const navItem = (label, go, on) => `<span data-go="${go}" class="${on ? 'on' : ''}">${label}${on ? '<i class="glow-line"></i>' : ''}</span>`;
+  for (const slot of document.querySelectorAll('[data-topbar]')) {
+    const active = slot.dataset.topbar;
+    slot.outerHTML = `<header class="topbar">
+      <div class="logo">KLAVI</div>
+      <nav class="nav">${navItem('Play', 'select', active === 'play')}${navItem('Studio', 'studio', active === 'studio')}</nav>
+      <div class="spacer"></div>
+      <div class="profile">
+        <div class="avatar"><div>${ICON.user}</div></div>
+        <div><div class="pname">Player</div><div class="pmeta">Level 7 · 61-key keyboard</div><div class="xp"><i></i></div></div>
+      </div>
+      <div class="iconbtn">${ICON.gear}</div>
+    </header>`;
+  }
+  /** Goes to another screen: swaps it in when one screen is shown, otherwise scrolls to it. */
+  function showScreen(name) {
+    if (document.body.classList.contains('only')) {
+      for (const w of document.querySelectorAll('.wrap')) w.classList.toggle('shown', w.id === name + '-wrap');
+      history.replaceState(null, '', '#' + name);
+    } else {
+      document.getElementById(name + '-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+  for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICON[el.dataset.icon];
+
+  /* ── Studio: your maps ─────────────────────── */
+  const MAPS = [
+    { name: 'My first song', edited: 'Edited 2 hours ago', len: '1:12', notes: 214, hue: 262, tempo: 96, audio: 'take-3.mp3' },
+    { name: 'Prelude in C major (practice)', edited: 'Edited yesterday', len: '2:20', notes: 544, hue: 188, tempo: 66, composer: 'J. S. Bach' },
+    { name: 'Lo-fi sketch', edited: 'Edited 3 days ago', len: '0:48', notes: 96, hue: 300, tempo: 82, audio: 'beat-loop.wav' },
+    { name: 'Canon in D, left hand', edited: 'Edited last week', len: '4:45', notes: 410, hue: 200, tempo: 60, composer: 'J. Pachelbel' },
+    { name: 'Für Elise intro', edited: 'Edited 2 weeks ago', len: '0:40', notes: 120, hue: 318, tempo: 72, composer: 'L. van Beethoven' },
+    { name: 'Warm-up scales', edited: 'Edited 3 weeks ago', len: '1:05', notes: 256, hue: 170, tempo: 100 },
+    { name: 'Untitled 2', edited: 'Edited last month', len: '0:12', notes: 18, hue: 330, tempo: 120 },
+    { name: 'Birthday song', edited: 'Edited last month', len: '0:30', notes: 52, hue: 280, tempo: 110, audio: 'party.mp3' },
+  ];
+  function renderStudio() {
+    document.getElementById('map-count').textContent = `${MAPS.length} maps · saved in this browser`;
+    document.getElementById('cards').innerHTML = MAPS.map((m, i) => `
+      <div class="card${i === 0 ? ' hover' : ''}" data-map="${i}">
+        <div class="thumb" style="background-image:${thumbFor(m)}">
+          ${m.audio ? `<span class="badge">${ICON.wave}Audio</span>` : ''}
+          <span class="more">${ICON.dots}</span>
+          <span class="open">${ICON.pencil}Open in editor</span>
+        </div>
+        <div class="ct">${m.name}</div>
+        <div class="cm">${m.edited} · ${m.len} · ${m.notes} notes</div>
+      </div>`).join('');
+  }
+
+  /* ── Editor ────────────────────────────────── */
+  // Eight bars in the shape of the Bach prelude: two held bass notes and a broken chord on top.
+  const PROGRESSION = [[48, 52, [55, 60, 64]], [48, 50, [57, 62, 65]], [47, 50, [55, 62, 65]], [48, 52, [55, 60, 64]],
+    [48, 52, [57, 64, 69]], [48, 50, [54, 57, 62]], [47, 50, [55, 62, 67]], [47, 48, [52, 55, 60]]];
+  const ROLL_NOTES = PROGRESSION.flatMap(([l1, l2, r], bar) => {
+    const t0 = bar * 4;
+    return [{ n: l1, t: t0, d: 4, h: 'l' }, { n: l2, t: t0 + 0.5, d: 3.5, h: 'l' },
+      ...[0, 1, 2, 0, 1, 2].map((k, i) => ({ n: r[k], t: t0 + 1 + i * 0.5, d: 0.5, h: 'r' }))];
+  });
+
+  function buildRoll(el, map) {
+    const W = 880, H = 532, rulerH = 28, audioH = 50, kbW = 60, low = 43, high = 74, bars = 8;
+    const rowH = (H - rulerH - audioH) / (high - low + 1), ppb = (W - kbW) / (bars * 4), top0 = rulerH + audioH;
+    const yOf = (n) => top0 + (high - n) * rowH;
+    const px = (v) => v.toFixed(1) + 'px';
+    el.innerHTML = '';
+    const add = (cls, css, html) => { const e = document.createElement('div'); e.className = cls; Object.assign(e.style, css); if (html) e.innerHTML = html; el.appendChild(e); return e; };
+
+    for (let n = low; n <= high; n++) {
+      if (isBlack(n)) add('r-row', { left: kbW + 'px', right: 0, top: px(yOf(n)), height: px(rowH) });
+      if (n % 12 === 0) add('r-cline', { left: kbW + 'px', right: 0, top: px(yOf(n) + rowH - 1) });
+    }
+    for (let b = 0; b <= bars * 4; b++) add('r-beat' + (b % 4 === 0 ? ' bar' : ''), { left: px(kbW + b * ppb), top: rulerH + 'px', bottom: 0 });
+    add('r-ruler', { left: 0, right: 0, top: 0, height: rulerH + 'px' });
+    for (let b = 0; b < bars; b++) add('r-num', { left: px(kbW + b * 4 * ppb + 6), top: '6px' }, String(b + 1));
+
+    add('r-audio', { left: kbW + 'px', right: 0, top: rulerH + 'px', height: audioH + 'px' });
+    add('r-alabel', { left: 0, width: kbW + 'px', top: rulerH + 'px', height: audioH + 'px' }, 'Audio');
+    if (map?.audio) {
+      const clip = add('r-clip', { left: px(kbW + 2), width: px(7 * 4 * ppb), top: rulerH + 6 + 'px', height: audioH - 12 + 'px' }, `<span class="name">${map.audio}</span>`);
+      for (let i = 0; i < 150; i++) {
+        const b = document.createElement('i');
+        b.style.height = Math.round(3 + 20 * Math.abs(Math.sin(i * 0.37) * Math.cos(i * 0.11) + 0.3 * Math.sin(i * 1.9))) + 'px';
+        clip.appendChild(b);
+      }
+    } else {
+      add('r-drop', { left: kbW + 'px', right: 0, top: rulerH + 'px', height: audioH + 'px' }, 'Drop an MP3, OGG or WAV here to play along to it');
+    }
+
+    for (let n = low; n <= high; n++) {
+      const black = isBlack(n);
+      add('r-key ' + (black ? 'b' : 'w'), { left: 0, width: black ? kbW * 0.6 + 'px' : kbW + 'px', top: px(yOf(n)), height: px(rowH) }, !black && n % 12 === 0 ? `C${n / 12 - 1}` : '');
+    }
+
+    if (map) {
+      for (const note of ROLL_NOTES) {
+        const selected = note.t >= 8 && note.t < 12;
+        add('r-note ' + note.h + (selected ? ' sel' : ''), { left: px(kbW + note.t * ppb + 1), width: px(note.d * ppb - 2), top: px(yOf(note.n) + 1), height: px(rowH - 2) });
+      }
+      add('r-start', { left: px(kbW + 8 * ppb - 6), top: '17px' });
+      add('r-head', { left: px(kbW + 9.5 * ppb), top: 0, bottom: 0 });
+    } else {
+      add('r-start', { left: px(kbW - 6), top: '17px' });
+      add('r-head', { left: px(kbW), top: 0, bottom: 0 });
+      add('r-hint', { left: kbW + 'px', right: 0, top: top0 + 'px', bottom: 0 },
+        '<div><b>Start your map</b>Press <kbd>R</kbd> and play your keyboard to record,<br>or switch to Place and click notes onto the grid.</div>');
+    }
+  }
+
+  function propsHtml(map) {
+    const field = (k, v, placeholder) => `<div class="field"><span>${k}</span><b class="${placeholder ? 'ph' : ''}">${v}</b></div>`;
+    return `
+      <section><span class="label-k">Map</span>
+        ${field('Title', map ? map.name : 'Untitled')}${field('Composer', map?.composer ?? 'Optional', !map?.composer)}${field('License', 'Original')}</section>
+      <section><span class="label-k">Tempo and grid</span>
+        <div class="field"><span>Tempo</span><b>${map ? map.tempo : 120} bpm<span class="tap">Tap</span></b></div>${field('Time signature', '4 / 4')}</section>
+      <section><span class="label-k">Sound</span>
+        ${field('Instrument', 'Grand piano <span class="caret">&#9662;</span>')}<div class="field"><span>Hear the notes</span><span class="switch"></span></div></section>
+      <section><span class="label-k">Audio track</span>
+        ${map?.audio ? field('File', map.audio) + field('Volume', '80%') : '<p class="drop">None yet. Drop an audio file on the timeline to map a song to it.</p>'}</section>`;
+  }
+
+  function renderEditor(map) {
+    document.getElementById('ed-title').textContent = map ? map.name : 'Untitled';
+    document.getElementById('ed-pos').innerHTML = map ? '3.3<small>0:05.6</small>' : '1.1<small>0:00.0</small>';
+    buildRoll(document.getElementById('roll'), map);
+    document.getElementById('props').innerHTML = propsHtml(map);
+  }
+  /** New map, or a map from the library, opens the editor. */
+  function openEditor(map) {
+    renderEditor(map);
+    showScreen('editor');
+  }
+
+  document.addEventListener('click', (e) => {
+    const go = e.target.closest('[data-go]');
+    if (go) showScreen(go.dataset.go);
+    const card = e.target.closest('[data-map]');
+    if (card) openEditor(MAPS[Number(card.dataset.map)]);
+    if (e.target.closest('[data-new]')) openEditor(null);
+  });
+
+  /* ── Playfield (shared by play and pause) ──── */
+  const BLACK = new Set([1, 3, 6, 8, 10]);
+  const isBlack = (n) => BLACK.has(n % 12);
+  const NOTES = [];
+  const bar = (t0, l1, l2, r) => {
+    NOTES.push({ n: l1, t: t0, d: 4, h: 'l' }, { n: l2, t: t0 + 0.5, d: 3.5, h: 'l' });
+    [0, 1, 2, 0, 1, 2].forEach((k, i) => NOTES.push({ n: r[k], t: t0 + 1 + i * 0.5, d: 0.42, h: 'r' }));
+  };
+  bar(0, 48, 52, [67, 72, 76]);
+  bar(4, 48, 50, [69, 74, 77]);
+  bar(8, 47, 50, [67, 74, 77]);
+  const NOW = 2.04;
+
+  function buildStage(screen) {
+    const stage = document.createElement('div');
+    stage.className = 'stage';
+    screen.appendChild(stage);
+    const W = screen.clientWidth, H = screen.clientHeight;
+    const kbH = 122, low = 36, high = 96, margin = 0;
+    const whites = [];
+    for (let n = low; n <= high; n++) if (!isBlack(n)) whites.push(n);
+    const ww = (W - margin * 2) / whites.length, bw = ww * 0.6;
+    const keyX = new Map();
+    whites.forEach((n, i) => keyX.set(n, { x: margin + i * ww, w: ww, black: false }));
+    for (let n = low; n <= high; n++) if (isBlack(n)) { const p = keyX.get(n - 1); keyX.set(n, { x: p.x + ww - bw / 2, w: bw, black: true }); }
+    const kbTop = H - kbH, hitY = kbTop - 5;
+    const add = (cls, css, html) => { const e = document.createElement('div'); e.className = cls; Object.assign(e.style, css); if (html) e.innerHTML = html; stage.appendChild(e); return e; };
+
+    add('grid', { bottom: H - hitY + 'px' });
+    const eq = add('eq', {});
+    for (let i = 0; i < 64; i++) { const b = document.createElement('i'); b.style.height = 20 + Math.abs(Math.sin(i * 1.7) * 70 + Math.cos(i * 0.6) * 30) + 'px'; eq.appendChild(b); }
+    for (const n of whites) if (n % 12 === 0) add('lane', { left: keyX.get(n).x + 'px', top: 0, height: hitY + 'px' });
+
+    const pressed = new Map(), pxPerBeat = 64;
+    for (const note of NOTES) {
+      const k = keyX.get(note.n), end = note.t + note.d;
+      if (end < NOW) continue;
+      const yBottom = hitY - (note.t - NOW) * pxPerBeat, yTop = hitY - (end - NOW) * pxPerBeat;
+      const done = note.t <= NOW;
+      if (done) pressed.set(note.n, note.h);
+      const inset = k.black ? 1 : Math.max(2, k.w * 0.1);
+      add('note ' + note.h + (done ? ' done' : ''), { left: k.x + inset + 'px', width: k.w - inset * 2 + 'px', top: Math.max(yTop, -20) + 'px', height: Math.max(10, Math.min(yBottom, hitY) - Math.max(yTop, -20) - 2) + 'px' });
+    }
+    for (const [n, h] of pressed) { const k = keyX.get(n); add('beam ' + h, { left: k.x + 'px', width: k.w + 'px', top: hitY - 170 + 'px', height: '170px' }); }
+    add('rail', { top: hitY + 'px' });
+    for (const [n, k] of [...keyX.entries()].sort((a, b) => a[1].black - b[1].black)) {
+      const p = pressed.get(n);
+      add('key ' + (k.black ? 'b' : 'w') + (p ? ' p' + p : ''), { left: k.x + (k.black ? 0 : 0.5) + 'px', width: (k.black ? k.w : k.w - 1) + 'px', top: kbTop + 'px', height: (k.black ? kbH * 0.62 : kbH) + 'px' });
+    }
+    add('combo', { top: hitY * 0.24 + 'px' }, '<div class="n">128</div><div class="t">COMBO</div>');
+    const k76 = keyX.get(76), k52 = keyX.get(52);
+    add('popup', { left: k76.x + k76.w / 2 + 'px', top: hitY - 46 + 'px' }, 'PERFECT');
+    add('popup', { left: k52.x + k52.w / 2 + 'px', top: hitY - 84 + 'px', opacity: 0.55, transform: 'translate(-50%,-50%) rotate(5deg) scale(.85)' }, 'GREAT');
+    return stage;
+  }
+
+  function hud(screen) {
+    screen.insertAdjacentHTML('beforeend', `
+      <div class="abs progress"><i></i></div>
+      <div class="abs hud-song"><div class="t">Prelude in C major</div><div class="c">J. S. Bach</div><div class="mods"><span>Right hand</span><span>75%</span></div></div>
+      <div class="abs hud-score"><div class="p">48,250</div><div class="a">97.84%</div><div class="esc"><kbd>Esc</kbd>Pause</div></div>`);
+  }
+
+  document.fonts.ready.then(() => {
+    select(2);
+    renderStudio();
+    renderEditor(MAPS[0]);
+    const play = document.getElementById('play');
+    buildStage(play);
+    hud(play);
+
+    const pause = document.getElementById('pause');
+    buildStage(pause);
+    hud(pause);
+    pause.insertAdjacentHTML('beforeend', `
+      <div class="pause">
+        <div class="kicker">Paused</div>
+        <div class="ptitle">Prelude in C major</div>
+        <div class="psub">BWV 846 · J. S. Bach</div>
+        <div class="pstats">
+          <div><span class="label-k">Score</span><span class="v">48,250</span></div>
+          <div><span class="label-k">Accuracy</span><span class="v c">97.84%</span></div>
+          <div><span class="label-k">Combo</span><span class="v">128</span></div>
+          <div><span class="label-k">Progress</span><span class="v">0:34 / 2:20</span></div>
+        </div>
+        <nav class="pmenu">
+          <div class="mi on">Resume</div>
+          <div class="mi">Restart</div>
+          <div class="prow"><span>Speed<span class="arr">&lsaquo;</span><b>75%</b><span class="arr">&rsaquo;</span></span><span>Wait mode<span class="on-dot"></span><b>On</b></span><span>Hands <b>Right</b></span></div>
+          <div class="mi">Back to songs</div>
+        </nav>
+        <div class="phint"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd>Choose</span><span><kbd>Enter</kbd>Select</span><span><kbd>Esc</kbd>Resume</span></div>
+      </div>`);
+  });
+</script>
+</body>
+</html>

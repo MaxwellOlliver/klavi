@@ -27,6 +27,8 @@ export class KeyboardInput {
   constructor(
     private readonly onEvent: InputListener,
     private readonly onOctaveChange: (base: number) => void = () => {},
+    /** Space holds the sustain pedal. The editor turns this off: there, Space is play/pause. */
+    private readonly spaceSustains = true,
   ) {}
 
   attach(target: Window): void {
@@ -54,6 +56,7 @@ export class KeyboardInput {
       return;
     }
     if (e.code === 'Space') {
+      if (!this.spaceSustains) return;
       e.preventDefault();
       this.onEvent({ kind: 'sustain', down: true, perfMs: e.timeStamp, source: 'keyboard' });
       return;
@@ -67,7 +70,7 @@ export class KeyboardInput {
 
   private readonly handleUp = (e: KeyboardEvent): void => {
     if (e.code === 'Space') {
-      if (isTyping(e.target)) return;
+      if (!this.spaceSustains || isTyping(e.target)) return;
       e.preventDefault(); // keep Space from clicking a focused button
       this.onEvent({ kind: 'sustain', down: false, perfMs: e.timeStamp, source: 'keyboard' });
       return;
@@ -88,7 +91,7 @@ export class KeyboardInput {
 const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color']);
 
 /** True when keys should go to a form field instead of the piano (sliders and checkboxes don't count). */
-function isTyping(target: EventTarget | null): boolean {
+export function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
   return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);

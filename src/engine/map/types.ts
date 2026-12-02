@@ -45,6 +45,29 @@ export interface MeterPoint {
   meter: readonly [numerator: number, denominator: number];
 }
 
+/**
+ * One region of the song's audio file placed on the timeline. Audio lives in
+ * real time (ms), not ticks: changing the tempo moves the grid and the notes,
+ * never the recording.
+ */
+export interface MapAudioClip {
+  /** The part of the audio file this clip plays (trim), in ms of the file. */
+  sourceStartMs: number;
+  sourceEndMs: number;
+  /** Song ms where the clip starts playing. */
+  startMs: number;
+  /** Playback speed with the pitch kept: 1.25 plays 25% faster, so the clip is shorter. */
+  rate: number;
+}
+
+/** The song's recording, for playing along. The audio file itself is kept next to the map, not in it. */
+export interface MapAudio {
+  fileName: string;
+  /** 0…1 */
+  gain: number;
+  clips: MapAudioClip[];
+}
+
 export interface KlaviMap {
   formatVersion: 1;
   meta: {
@@ -63,6 +86,8 @@ export interface KlaviMap {
   /** Lowest/highest MIDI note in the map: the keyboard size it needs. */
   range: { low: number; high: number };
   parts: MapPart[];
+  /** Optional audio track (added by the editor; older maps have none). */
+  audio?: MapAudio;
 }
 
 /** Smallest keyboard Klavi supports (decided: 49 keys, no octave folding). */
