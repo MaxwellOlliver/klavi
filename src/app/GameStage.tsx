@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { soundInfo } from '../engine/audio/sounds';
 import { Game } from '../engine/Game';
 import type { KlaviMap } from '../engine/map/types';
+import type { AudioFile } from './download';
 import { libraryStore, selectedSong } from '../state/songLibrary';
 import { klaviStore } from '../state/store';
 import { KeyboardSetupCard } from './KeyboardSetup';
@@ -14,7 +15,7 @@ interface Props {
   game: Game | null;
   onGame: (game: Game | null) => void;
   /** Open a song in Studio's editor. */
-  onEdit: (map: KlaviMap) => void;
+  onEdit: (map: KlaviMap, audio: AudioFile | null) => void;
   /** Something covers the Play screen (settings): song select ignores keys meanwhile. */
   covered: boolean;
 }

@@ -2677,3 +2677,24 @@ kbd {
 .results-best-new {
   color: #ffe27a;
 }
+
+/* Song list: rows are placed from the top (songListLayout); an edge fades only when songs are hidden past it. */
+.ss-list {
+  mask-image: none;
+}
+
+.ss-list-fade-top {
+  mask-image: linear-gradient(180deg, transparent 0, #000 72px);
+}
+
+.ss-list-fade-bottom {
+  mask-image: linear-gradient(180deg, #000 calc(100% - 72px), transparent 100%);
+}
+
+.ss-list-fade-top.ss-list-fade-bottom {
+  mask-image: linear-gradient(180deg, transparent 0, #000 72px, #000 calc(100% - 72px), transparent 100%);
+}
+
+.ss-item {
+  top: 0;
+}

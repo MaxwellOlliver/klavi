@@ -1,6 +1,7 @@
 import type { KeyboardProfile, KlaviStore, Results, Settings } from '../state/store';
 import { AccompanimentScheduler, type TimedNote } from './audio/AccompanimentScheduler';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from './audio/AudioEngine';
+import { withAutoPedal } from './audio/autoPedal';
 import { soundInfo } from './audio/sounds';
 import { switchSound } from './audio/switchSound';
 import { TransportClock } from './clock/TransportClock';
@@ -215,9 +216,16 @@ export class Game {
     this.stopPreview(); // a newer preview may have started while this one waited
     const clock = new TransportClock(audio.ctx);
     clock.seek(previewStartMs(chart));
-    const scheduler = new AccompanimentScheduler(clock, chart.notes.map(toTimedNote), audio.accompaniment);
+    // Maps don't keep the pedal, so the preview rings notes as if it were down.
+    const scheduler = new AccompanimentScheduler(clock, withAutoPedal(chart.notes.map(toTimedNote)), audio.accompaniment);
     clock.play();
     scheduler.start();
+    // The song's recording plays along when the game has it (a map sent from Studio).
+    if (this.songAudio && map.audio) {
+      const track = (this.track ??= new AudioTrackPlayer(audio.ctx));
+      track.setGain(map.audio.gain);
+      track.schedule(clock, map.audio.clips, this.songAudio);
+    }
     this.preview = { clock, scheduler };
     this.store.setState({ previewing: true });
   }
@@ -227,6 +235,7 @@ export class Game {
     this.preview.scheduler.dispose();
     this.preview = null;
     this.audio?.accompaniment.stop();
+    this.track?.stop();
     this.store.setState({ previewing: false });
   }
 
@@ -593,11 +602,15 @@ export class Game {
     return (this.map?.audio?.clips ?? []).map((c) => c.rate * rate);
   }
 
-  /** Start rendering the copies of the recording this speed needs (pitch kept), and free the others. */
+  /**
+   * Start rendering the copies of the recording this speed needs (pitch kept),
+   * plus the ones the song select preview plays at 100%, and free the others.
+   */
   private prepareSongAudio(): void {
     const source = this.songAudio;
     if (!source) return;
-    const speeds = this.songSpeeds();
+    const previewSpeeds = (this.map?.audio?.clips ?? []).map((c) => c.rate);
+    const speeds = [...this.songSpeeds(), ...previewSpeeds];
     for (const speed of speeds) source.bufferFor(speed);
     source.retain(speeds);
   }

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import type { DecodedAudio } from '../engine/editor/AudioSource';
 import type { Game } from '../engine/Game';
 import type { KlaviMap } from '../engine/map/types';
-import { createMap, loadMaps, openMap } from '../state/mapLibrary';
+import { createMap, loadMaps, openMap, saveMapAudio } from '../state/mapLibrary';
 import { loadLibrary, setStudioSong } from '../state/songLibrary';
+import type { AudioFile } from './download';
 import { EditorScreen } from './EditorScreen';
 import { GameStage } from './GameStage';
 import { SettingsScreen } from './SettingsScreen';
@@ -59,9 +60,10 @@ export function App() {
     [screen],
   );
 
-  /** "Edit in Studio": a copy of the song becomes a new map, opened in the editor. */
-  const editSong = async (map: KlaviMap) => {
+  /** "Edit in Studio": a copy of the song (and its recording) becomes a new map, opened in the editor. */
+  const editSong = async (map: KlaviMap, audio: AudioFile | null) => {
     const entry = await createMap(map);
+    if (audio) await saveMapAudio(entry.id, audio); // before the editor opens and looks for it
     openMap(entry.id);
     setScreen('studio');
   };
@@ -92,7 +94,7 @@ export function App() {
         </header>
       )}
       {screen === 'play' ? (
-        <GameStage game={game} onGame={setGame} onEdit={(map) => void editSong(map)} covered={settingsOpen} />
+        <GameStage game={game} onGame={setGame} onEdit={(map, audio) => void editSong(map, audio)} covered={settingsOpen} />
       ) : editing ? (
         <EditorScreen key={openId} mapId={openId} onPlay={playSong} />
       ) : (

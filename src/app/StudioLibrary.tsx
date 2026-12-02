@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { compileMap } from '../engine/map/compile';
-import { importMidi } from '../engine/map/importMidi';
 import type { KlaviMap } from '../engine/map/types';
-import { parseKlaviMap } from '../engine/map/validate';
-import { createMap, deleteMap, duplicateMap, openMap, type StudioMap } from '../state/mapLibrary';
+import { createMap, deleteMap, duplicateMap, loadMapAudio, openMap, saveMapAudio, type StudioMap } from '../state/mapLibrary';
 import { Choices, formatDuration } from './controls';
-import { downloadMap } from './download';
+import { downloadPackage } from './download';
+import { readSongFile, SONG_FILE_ACCEPT } from './songFiles';
 import { SearchIcon, UploadIcon } from './SongSelect';
 import { editedLabel, tileFor } from './tiles';
 import { useMaps } from './useMaps';
@@ -51,12 +50,17 @@ export function StudioLibrary() {
   const importFile = async (file: File) => {
     setError(null);
     try {
-      const map = /\.json$/i.test(file.name) ? parseKlaviMap(JSON.parse(await file.text())) : importMidi(await file.arrayBuffer(), file.name);
-      openMap((await createMap(map)).id);
+      const { map, audio } = await readSongFile(file);
+      const entry = await createMap(map);
+      if (audio) await saveMapAudio(entry.id, audio); // before the editor opens and looks for it
+      openMap(entry.id);
     } catch (err) {
       setError(`Couldn't open ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
+
+  /** The map with its song, as one .klavi file. */
+  const exportMap = async (entry: StudioMap) => downloadPackage(entry.map, entry.map.audio ? await loadMapAudio(entry.id) : null);
 
   const remove = (entry: StudioMap) => {
     if (window.confirm(`Delete “${entry.map.meta.title}”? This can't be undone.`)) void deleteMap(entry.id);
@@ -93,7 +97,7 @@ export function StudioLibrary() {
             <p className="studio-sub">{loaded ? `${maps.length} map${maps.length === 1 ? '' : 's'} · saved in this browser` : 'Loading your maps…'}</p>
           </div>
           <div className="spacer" />
-          <button className="btn-soft" onClick={() => fileRef.current?.click()} title="Start a map from a .mid file or a Klavi map (.klavi.json)">
+          <button className="btn-soft" onClick={() => fileRef.current?.click()} title="Start a map from a .klavi package, a .mid file or a .klavi.json map">
             <UploadIcon />
             Import
           </button>
@@ -104,7 +108,7 @@ export function StudioLibrary() {
           <input
             ref={fileRef}
             type="file"
-            accept=".mid,.midi,audio/midi,audio/x-midi,.json,application/json"
+            accept={SONG_FILE_ACCEPT}
             hidden
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -180,8 +184,8 @@ export function StudioLibrary() {
                           <button role="menuitem" onClick={() => (setMenuFor(null), void duplicateMap(entry.id))}>
                             Duplicate
                           </button>
-                          <button role="menuitem" onClick={() => (setMenuFor(null), downloadMap(entry.map))}>
-                            Export .klavi.json
+                          <button role="menuitem" onClick={() => (setMenuFor(null), void exportMap(entry))}>
+                            Export .klavi
                           </button>
                           <button role="menuitem" className="map-menu-danger" onClick={() => (setMenuFor(null), remove(entry))}>
                             Delete
@@ -202,7 +206,7 @@ export function StudioLibrary() {
         )}
       </div>
 
-      {dragging && <div className="drop-hint">Drop a .mid or .klavi.json to start a map from it</div>}
+      {dragging && <div className="drop-hint">Drop a .klavi, .mid or .klavi.json to start a map from it</div>}
     </div>
   );
 }

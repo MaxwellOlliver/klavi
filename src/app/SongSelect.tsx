@@ -1,29 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type WheelEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type WheelEvent } from 'react';
 import type { Game } from '../engine/Game';
 import { isTyping } from '../engine/input/keyboardInput';
 import type { SongRecord } from '../engine/judge/bests';
 import { compileMap, type HandSelection } from '../engine/map/compile';
 import { mapFingerprint } from '../engine/map/fingerprint';
-import { importMidi } from '../engine/map/importMidi';
 import { estimateDifficulty, type Difficulty } from '../engine/map/songStats';
 import type { KlaviMap } from '../engine/map/types';
-import { parseKlaviMap } from '../engine/map/validate';
 import { keyCount } from '../engine/range/keyRange';
 import { recordKey } from '../state/bests';
-import { addSong, removeSong, selectSong, type LibrarySong } from '../state/songLibrary';
+import { addSong, ensureSongAudio, libraryStore, removeSong, selectSong, songAudioFile, type LibrarySong } from '../state/songLibrary';
+import type { AudioFile } from './download';
+import { readSongFile, SONG_FILE_ACCEPT } from './songFiles';
 import { updateSettings } from '../state/store';
 import { Choices, formatDuration, Kbd, Stepper, Switch } from './controls';
 import { useBests } from './useBests';
 import { KeyboardFit, useActiveKeyboard } from './KeyboardFit';
 import { rangeName, smallestKeyboardFor } from './music';
 import { useKlavi } from './useKlavi';
+import { LIST_METRICS, songListLayout } from './songListLayout';
 import { hueFor, tileFor } from './tiles';
 import { useLibrary } from './useLibrary';
 
 interface Props {
   game: Game | null;
   /** Open a song in Studio's editor. */
-  onEdit: (map: KlaviMap) => void;
+  onEdit: (map: KlaviMap, audio: AudioFile | null) => void;
   /** False while something covers song select (settings, keyboard setup): it ignores keys then. */
   active: boolean;
 }
@@ -50,8 +51,6 @@ const LICENSE_LABELS: Record<string, string> = {
 
 const ORIGIN_LABELS = { bundled: 'Included with Klavi', imported: 'Imported', studio: 'From Studio' } as const;
 
-/** Rows above and below the selected one that are drawn (the rest of the list is off screen). */
-const ROWS_AROUND = 7;
 /** Wait this long after the selection settles before playing its preview. */
 const PREVIEW_DELAY_MS = 350;
 
@@ -72,10 +71,24 @@ export function SongSelect({ game, onEdit, active }: Props) {
   /** Previews start only once the player has chosen a song themselves (browsers need a gesture for audio). */
   const userPicked = useRef(false);
   const wheel = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [listHeight, setListHeight] = useState(0);
+
+  // The list's height decides whether it fits or scrolls to keep the selection centred.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const measure = () => setListHeight(list.clientHeight);
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    measure();
+    return () => observer.disconnect();
+  }, []);
 
   const visible = useMemo(() => filterSongs(songs, query), [songs, query]);
   const selected = visible.find((s) => s.id === selectedId) ?? visible[0] ?? null;
   const selectedIndex = selected ? visible.indexOf(selected) : -1;
+  const layout = songListLayout(visible.length, selectedIndex, listHeight);
   const stats = useMemo(() => songStats(songs, hands), [songs, hands]);
   const fingerprints = useMemo(() => new Map(songs.map((s) => [s.id, mapFingerprint(s.map)])), [songs]);
   const records = useBests((s) => s.records);
@@ -83,9 +96,11 @@ export function SongSelect({ game, onEdit, active }: Props) {
   const recordOf = (song: LibrarySong): SongRecord | undefined => records[recordKey(fingerprints.get(song.id) ?? '', hands)];
 
   // The selected song is the one loaded in the game; its preview follows a moment later.
+  // A package's recording is decoded on first choice; the song then comes back with it and loads again.
   useEffect(() => {
     if (!game || !selected) return;
-    if (game.currentMap !== selected.map) game.loadMap(selected.map, selected.audio ?? null);
+    void ensureSongAudio(selected.id);
+    loadIfNeeded(game, selected);
     if (!userPicked.current) return;
     const timer = setTimeout(() => void game.startPreview(), PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);
@@ -98,12 +113,17 @@ export function SongSelect({ game, onEdit, active }: Props) {
     selectSong(song.id);
   };
 
-  const play = () => {
+  const play = async () => {
     if (!game || !selected) return;
-    // Always the song shown, even if a load raced the selection.
-    if (game.currentMap !== selected.map) game.loadMap(selected.map, selected.audio ?? null);
+    // Its recording first, if it's still being decoded, then always the song shown, even if a load raced the selection.
+    await ensureSongAudio(selected.id);
+    const song = libraryStore.getState().songs.find((s) => s.id === selected.id) ?? selected;
+    loadIfNeeded(game, song);
     void game.start();
   };
+
+  /** "Edit in Studio" takes the song's recording along. */
+  const edit = async (song: LibrarySong) => onEdit(song.map, await songAudioFile(song));
 
   useEffect(() => {
     if (!active) return;
@@ -115,7 +135,7 @@ export function SongSelect({ game, onEdit, active }: Props) {
         pick(selectedIndex + (e.key === 'ArrowDown' ? 1 : -1));
       } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
-        play();
+        void play();
       } else if (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         searchRef.current?.focus();
@@ -138,10 +158,9 @@ export function SongSelect({ game, onEdit, active }: Props) {
   const importFile = async (file: File) => {
     setImportError(null);
     try {
-      const isMap = /\.json$/i.test(file.name);
-      const map = isMap ? parseKlaviMap(JSON.parse(await file.text())) : importMidi(await file.arrayBuffer(), file.name);
+      const { map, audio } = await readSongFile(file);
       userPicked.current = true;
-      await addSong(map);
+      await addSong(map, audio);
     } catch (err) {
       setImportError(`Couldn't read ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -175,7 +194,7 @@ export function SongSelect({ game, onEdit, active }: Props) {
       <div className="neon-floor" />
 
       {selected && (
-        <SongDetail song={selected} stats={stats.get(selected.id)} record={recordOf(selected)} game={game} onPlay={play} onEdit={onEdit} onRemove={remove} />
+        <SongDetail song={selected} stats={stats.get(selected.id)} record={recordOf(selected)} game={game} onPlay={play} onEdit={(song) => void edit(song)} onRemove={remove} />
       )}
 
       <div className="ss-listhead">
@@ -183,14 +202,14 @@ export function SongSelect({ game, onEdit, active }: Props) {
           <SearchIcon />
           <input ref={searchRef} type="search" placeholder="Search songs and composers" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
-        <button className="btn-soft" onClick={() => fileRef.current?.click()} title="Add a .mid file or a Klavi map (.klavi.json) to your songs">
+        <button className="btn-soft" onClick={() => fileRef.current?.click()} title="Add a .klavi package, a .mid file or a .klavi.json map to your songs">
           <UploadIcon />
           Import
         </button>
         <input
           ref={fileRef}
           type="file"
-          accept=".mid,.midi,audio/midi,audio/x-midi,.json,application/json"
+          accept={SONG_FILE_ACCEPT}
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -205,11 +224,18 @@ export function SongSelect({ game, onEdit, active }: Props) {
         </p>
       )}
 
-      <div className="ss-list" onWheel={onWheel} role="listbox" aria-label="Songs">
+      <div
+        ref={listRef}
+        className={`ss-list ${layout.moreAbove ? 'ss-list-fade-top' : ''} ${layout.moreBelow ? 'ss-list-fade-bottom' : ''}`}
+        onWheel={onWheel}
+        role="listbox"
+        aria-label="Songs"
+      >
         {visible.length === 0 && <p className="ss-empty">No songs match “{query}”.</p>}
         {visible.map((song, i) => {
           const d = i - selectedIndex;
-          if (Math.abs(d) > ROWS_AROUND) return null;
+          const top = layout.tops[i]!;
+          if (top < -2 * LIST_METRICS.pitch || top > listHeight + LIST_METRICS.pitch) return null; // off screen
           const s = stats.get(song.id);
           return (
             <button
@@ -220,7 +246,7 @@ export function SongSelect({ game, onEdit, active }: Props) {
               tabIndex={-1}
               className={`ss-item ${d === 0 ? 'ss-item-on' : ''}`}
               style={{
-                transform: `translate(${(Math.pow(Math.abs(d), 1.5) * 14).toFixed(1)}px, calc(${d * 74 + Math.sign(d) * 12}px - 50%))`,
+                transform: `translate(${(Math.pow(Math.abs(d), 1.5) * 14).toFixed(1)}px, ${top.toFixed(1)}px)`,
                 opacity: Math.max(0.12, 1 - Math.abs(d) * 0.16),
               }}
               onClick={() => (d === 0 ? undefined : pick(i))}
@@ -260,7 +286,7 @@ export function SongSelect({ game, onEdit, active }: Props) {
         </span>
       </div>
 
-      {dragging && <div className="drop-hint">Drop a .mid file to add it to your songs</div>}
+      {dragging && <div className="drop-hint">Drop a .klavi or .mid file to add it to your songs</div>}
     </div>
   );
 }
@@ -279,7 +305,7 @@ function SongDetail({
   record: SongRecord | undefined;
   game: Game | null;
   onPlay: () => void;
-  onEdit: (map: KlaviMap) => void;
+  onEdit: (song: LibrarySong) => void;
   onRemove: (song: LibrarySong) => void;
 }) {
   const settings = useKlavi((s) => s.settings);
@@ -339,7 +365,7 @@ function SongDetail({
         <button className="btn-play" onClick={onPlay} disabled={!game}>
           Play <Kbd>Enter</Kbd>
         </button>
-        <button className="btn-text" onClick={() => onEdit(song.map)} title="Open this song in Studio to edit its notes">
+        <button className="btn-text" onClick={() => onEdit(song)} title="Open this song in Studio to edit its notes">
           Edit in Studio
         </button>
         {song.origin === 'imported' && (
@@ -431,6 +457,12 @@ function DifficultyBars({ level }: { level: Difficulty }) {
       ))}
     </span>
   );
+}
+
+/** Load a song into the game unless it's already loaded, and again once its recording is decoded. */
+function loadIfNeeded(game: Game, song: LibrarySong): void {
+  const recordingArrived = song.audio && game.currentAudio?.buffer !== song.audio.buffer;
+  if (game.currentMap !== song.map || recordingArrived) game.loadMap(song.map, song.audio ?? null);
 }
 
 function filterSongs(songs: LibrarySong[], query: string): LibrarySong[] {

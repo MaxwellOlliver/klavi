@@ -12,6 +12,7 @@
   "type": "module",
   "dependencies": {
     "@tonejs/midi": "^2.0.28",
+    "fflate": "^0.8.3",
     "pixi.js": "^8.23.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

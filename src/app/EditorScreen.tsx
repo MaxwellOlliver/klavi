@@ -7,7 +7,7 @@ import { editorStore } from '../state/editorStore';
 import { loadMapAudio, mapStore, openMap, saveMap, saveMapAudio } from '../state/mapLibrary';
 import { klaviStore } from '../state/store';
 import { Icon, ToolButton } from './editorControls';
-import { downloadMap } from './download';
+import { downloadPackage } from './download';
 import { EditorPanel } from './EditorPanel';
 import { EditorToolbar } from './EditorToolbar';
 import { useEditor } from './useEditor';
@@ -126,7 +126,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
         >
           <div className="editor-canvas" ref={hostRef} />
           <PianoLoading />
-          {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), a .mid or a .klavi.json</div>}
+          {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), a .klavi, a .mid or a .klavi.json</div>}
         </main>
         <EditorPanel editor={editor} />
       </div>
@@ -151,7 +151,16 @@ function EditorHeader({ editor, saving, onPlay }: { editor: Editor | null; savin
       <div className="spacer" />
       <ToolButton icon="undo" label="Undo (Ctrl+Z)" onClick={() => editor?.undo()} disabled={!canUndo} />
       <ToolButton icon="redo" label="Redo (Ctrl+Shift+Z)" onClick={() => editor?.redo()} disabled={!canRedo} />
-      <button className="btn-soft" onClick={() => editor && downloadMap(editor.exportMap())} disabled={!editor} title="Download the map as a .klavi.json file">
+      <button
+        className="btn-soft"
+        onClick={() => {
+          if (!editor) return;
+          const audio = editor.exportAudio();
+          void downloadPackage(editor.exportMap(), audio ? { blob: audio.blob, name: audio.fileName } : null);
+        }}
+        disabled={!editor}
+        title="Download the map and its song as one .klavi file"
+      >
         Export
       </button>
       <button className="btn-cta" onClick={onPlay} disabled={!editor || noteCount === 0} title={noteCount === 0 ? 'Add some notes first' : 'Play this map in the game'}>

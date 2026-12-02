@@ -92,14 +92,14 @@ Personal bests come only from runs at 100% speed or faster with wait mode off. E
 
 ## Studio (map editor)
 
-The **Studio** tab opens on your maps, kept in this browser. **New map** starts an empty one, **Import** starts one from a `.mid` or a `.klavi.json`, and clicking a map opens it in the editor (its ⋯ menu duplicates, exports or deletes it). **Edit in Studio** on song select copies a song into a new map. The editor is a piano roll with the song's audio on a track above the notes, and it saves as you go.
+The **Studio** tab opens on your maps, kept in this browser. **New map** starts an empty one, **Import** starts one from a `.klavi` package (the map with its song), a `.mid` or a `.klavi.json`, and clicking a map opens it in the editor (its ⋯ menu duplicates, exports or deletes it). **Edit in Studio** on song select copies a song into a new map. The editor is a piano roll with the song's audio on a track above the notes, and it saves as you go.
 
 - **Record**: press `R`, and after a one-bar count-in play along on your MIDI keyboard (or the computer keyboard). Notes land where you played them, and the take comes in selected so `Q` snaps it to the grid.
 - **Two cursors, like Reaper**: the violet start marker (click the bar numbers) is where playback and recording begin; the play cursor moves while playing and jumps back to the start marker when you stop, so you can retake. `Shift+Space` pauses where you are instead.
 - **Place**: click the grid to add a note, drag right to set its length. Drag notes to move them, drag their right edge to resize, right-click to delete.
 - **Grid and metronome** follow the map's tempo and time signature. Set the tempo by typing it or with Tap. Changing it keeps notes on their beats.
 - **Audio track**: load an MP3/OGG/WAV, drag the clip to line its beats up with the grid, drag its ends to trim, Alt+drag an end (or type a speed) to stretch it. Speed changes keep the pitch (time-stretched in a worker). Split (`B`) and delete clips to make a shorter version.
-- **Play it** loads the map in the game, with its recording: it plays along with the notes at any speed, pauses with the game, and waits with wait mode. **Export** downloads a `.klavi.json` (the audio file stays separate). Each map, audio included, is kept in the browser.
+- **Play it** loads the map in the game, with its recording: it plays along with the notes at any speed, pauses with the game, and waits with wait mode. **Export** downloads a `.klavi` file: one zip holding the map and its audio file, so the song travels with it. Song select imports `.klavi` files too and plays their recording in the preview and the game. Each map, audio included, is kept in the browser.
 
 ```
 src/engine/editor/

@@ -1,6 +1,7 @@
 import type { AudioStatus, EditorPrefs, EditorStore, TransportState } from '../../state/editorStore';
 import type { KlaviStore } from '../../state/store';
 import { AccompanimentScheduler, type TimedNote } from '../audio/AccompanimentScheduler';
+import { withAutoPedal } from '../audio/autoPedal';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from '../audio/AudioEngine';
 import { switchSound } from '../audio/switchSound';
 import { TransportClock } from '../clock/TransportClock';
@@ -8,6 +9,7 @@ import { isTyping, KeyboardInput } from '../input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from '../input/midiInput';
 import type { InputEvent } from '../input/types';
 import { importMidi } from '../map/importMidi';
+import { PACKAGE_FILE, unpackKlavi } from '../map/klaviPackage';
 import { TempoMap } from '../map/tempo';
 import type { Hand, KlaviMap, MeterPoint, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
@@ -238,20 +240,24 @@ export class Editor {
     return source ? { blob: source.blob, name: source.fileName } : null;
   }
 
-  /** Opens a .mid, a Klavi map (.json) or an audio file. Maps replace the current song. */
+  /** Opens a .klavi package (map and song), a .mid, a Klavi map (.json) or an audio file. Maps replace the current song. */
   async openFile(file: File): Promise<void> {
     try {
-      if (MIDI_FILE.test(file.name)) this.loadMap(importMidi(await file.arrayBuffer(), file.name));
+      if (PACKAGE_FILE.test(file.name)) {
+        const { map, audio } = unpackKlavi(new Uint8Array(await file.arrayBuffer()));
+        this.loadMap(map);
+        if (audio) await this.loadAudio(new Blob([audio.bytes as BlobPart]), audio.name);
+      } else if (MIDI_FILE.test(file.name)) this.loadMap(importMidi(await file.arrayBuffer(), file.name));
       else if (MAP_FILE.test(file.name)) this.loadMap(parseKlaviMap(JSON.parse(await file.text())));
       else if (file.type.startsWith('audio/') || AUDIO_FILE.test(file.name)) await this.loadAudio(file, file.name);
-      else throw new Error('Klavi opens .mid, .json maps and audio files (MP3, OGG, WAV…).');
+      else throw new Error('Klavi opens .klavi packages, .mid files, .json maps and audio files (MP3, OGG, WAV…).');
     } catch (err) {
       this.store.setState({ error: `Couldn't open ${file.name}: ${err instanceof Error ? err.message : String(err)}` });
     }
   }
 
   static isMapFile(file: File): boolean {
-    return MIDI_FILE.test(file.name) || MAP_FILE.test(file.name);
+    return PACKAGE_FILE.test(file.name) || MIDI_FILE.test(file.name) || MAP_FILE.test(file.name);
   }
 
   /**
@@ -1296,12 +1302,15 @@ export class Editor {
     for (const id of [...this.sources.keys()].slice(0, -2)) if (id !== keep && id !== current) this.sources.delete(id);
   }
 
+  /** The notes playback plays, ringing as if the pedal were down (maps don't keep the pedal). */
   private timedNotes(): TimedNote[] {
     if (!this.prefs.hearNotes) return [];
-    return this.history.present.notes.map((n) => {
-      const timeMs = this.tempo.tickToMs(n.tick);
-      return { timeMs, durationMs: this.tempo.tickToMs(n.tick + n.durationTicks) - timeMs, note: n.note, velocity: n.velocity };
-    });
+    return withAutoPedal(
+      this.history.present.notes.map((n) => {
+        const timeMs = this.tempo.tickToMs(n.tick);
+        return { timeMs, durationMs: this.tempo.tickToMs(n.tick + n.durationTicks) - timeMs, note: n.note, velocity: n.velocity };
+      }),
+    );
   }
 
   private readonly beats: BeatSource = (fromMs, toMs, visit) => {
