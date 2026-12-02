@@ -1,4 +1,4 @@
-import type { EditorMode, TransportState } from '../../state/editorStore';
+import type { TransportState } from '../../state/editorStore';
 import type { TempoMap } from '../map/tempo';
 import { isBlackKey, PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import type { AudioSource } from './AudioSource';
@@ -36,12 +36,9 @@ export interface ViewState {
   pressed: ReadonlySet<number>;
   /** Pitch row under the pointer. */
   hoverNote: number | null;
-  /** Where a click would place a note (place mode). */
-  ghost: { tick: number; note: number; durationTicks: number } | null;
   marquee: { x0: number; y0: number; x1: number; y1: number } | null;
   /** The loaded file the audio track plays, or null if it isn't loaded. */
   source: AudioSource | null;
-  mode: EditorMode;
 }
 
 export interface NoteHit {
@@ -192,7 +189,6 @@ export class EditorView {
     this.drawGrid(s, t0, t1);
     this.drawNotes(s, t0, t1);
     this.drawTake(s);
-    this.drawGhost(s);
     this.drawAudio(s, from, to);
     this.drawAudioBeats(s, t0, t1);
     this.drawRuler(s, t0, t1);
@@ -320,21 +316,6 @@ export class EditorView {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    ctx.restore();
-  }
-
-  private drawGhost(s: ViewState): void {
-    const g = s.ghost;
-    if (!g) return;
-    const { ctx, vp } = this;
-    const x0 = vp.xOf(s.tempo.tickToMs(g.tick));
-    const x1 = vp.xOf(s.tempo.tickToMs(g.tick + g.durationTicks));
-    this.clipTo(KEYS_WIDTH, vp.notesTop, vp.width - KEYS_WIDTH, vp.notesHeight);
-    ctx.strokeStyle = 'rgba(230, 233, 242, 0.45)';
-    ctx.setLineDash([3, 3]);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(x0) + 0.5, vp.rowTop(g.note) + 1.5, Math.max(4, x1 - x0 - 1), Math.max(3, vp.rowHeight - 3));
-    ctx.setLineDash([]);
     ctx.restore();
   }
 

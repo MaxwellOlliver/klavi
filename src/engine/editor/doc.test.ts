@@ -80,6 +80,14 @@ describe('editor doc', () => {
     expect(resizeNotes(doc, new Set(ids), 120, 60).notes[0]!.durationTicks).toBe(360);
   });
 
+  it("doesn't lengthen a note that's already shorter than the minimum", () => {
+    const short = addNotes(emptyDoc(), [{ tick: 0, note: 60, durationTicks: 60, velocity: 80, partId: 'rh' }]);
+    const ids = new Set(short.ids);
+    expect(resizeNotes(short.doc, ids, 20, 240).notes[0]!.durationTicks).toBe(80); // a small drag, not a jump to 240
+    expect(resizeNotes(short.doc, ids, -1000, 240).notes[0]!.durationTicks).toBe(60); // its own length is the floor
+    expect(resizeNotes(short.doc, ids, -40, 15).notes[0]!.durationTicks).toBe(20); // a lower minimum (Alt) lets it shrink
+  });
+
   it('quantizes starts and ends to the grid', () => {
     const grid = new MeterGrid([], 960);
     const { doc, ids } = addNotes(emptyDoc(), [

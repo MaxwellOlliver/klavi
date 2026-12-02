@@ -236,10 +236,14 @@ export function moveNotes(doc: EditorDoc, ids: ReadonlySet<number>, dTick: numbe
   return updateNotes(doc, ids, (n) => ({ tick: n.tick + dt, note: n.note + dn }));
 }
 
-/** Lengthen or shorten every selected note by `dTicks`, never below `minTicks`. */
+/**
+ * Lengthen or shorten every selected note by `dTicks`, never below `minTicks`.
+ * A note already shorter than that (a recorded one, or one sized with Alt)
+ * keeps its own length as the floor: grabbing it never makes it longer by itself.
+ */
 export function resizeNotes(doc: EditorDoc, ids: ReadonlySet<number>, dTicks: number, minTicks: number): EditorDoc {
   const min = Math.max(1, Math.round(minTicks));
-  return updateNotes(doc, ids, (n) => ({ durationTicks: Math.max(min, Math.round(n.durationTicks + dTicks)) }));
+  return updateNotes(doc, ids, (n) => ({ durationTicks: Math.max(Math.min(min, n.durationTicks), Math.round(n.durationTicks + dTicks)) }));
 }
 
 /** Snap starts and ends to the grid; every note keeps at least one grid step. */
