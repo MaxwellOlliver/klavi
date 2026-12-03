@@ -1,3 +1,4 @@
+import { parseTone } from './tone';
 import { computeRange, type KlaviMap, type MapAudio, type MapPart } from './types';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -54,6 +55,10 @@ export function parseKlaviMap(json: unknown): KlaviMap {
   const map = { ...(json as unknown as KlaviMap), meters: meters as KlaviMap['meters'], parts, range: computeRange(parts) };
   if (audio) map.audio = audio;
   else delete map.audio;
+  // A tone is clamped field by field; one that isn't a tone at all is left out, and the map plays dry.
+  const tone = parseTone(json.tone);
+  if (tone) map.tone = tone;
+  else delete map.tone;
   // A cover that isn't a usable image is left out rather than failing the whole map.
   if (meta.cover !== undefined && !isCoverImage(meta.cover)) {
     const { cover: _dropped, ...rest } = map.meta;

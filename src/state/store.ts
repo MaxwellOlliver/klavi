@@ -44,6 +44,8 @@ export interface SongInfo {
   playerNotes: number;
   /** The map's recording: none, plays along, or the map has one but its file wasn't handed over. */
   audio: 'none' | 'ready' | 'missing';
+  /** The instrument the map brings (its tone), or null when it plays on the player's own sound. */
+  sound: SoundId | null;
 }
 
 /** What Klavi remembers about a MIDI keyboard, keyed by deviceKey(). */

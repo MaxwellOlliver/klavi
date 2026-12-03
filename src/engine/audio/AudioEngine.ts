@@ -1,6 +1,8 @@
 import { ElectricPiano, Soundfont, SplendidGrandPiano, type LoadProgress, type Smplr, type StopFn } from 'smplr';
+import type { MapTone } from '../map/tone';
 import type { ScheduledInstrument } from './AccompanimentScheduler';
 import { DEFAULT_SOUND, soundInfo, type SoundId, type SoundInfo } from './sounds';
+import { ToneRack, type ToneChain } from './ToneRack';
 
 const ACCOMPANIMENT_STOP_ID = 'klavi-accompaniment';
 const PREVIEW_STOP_ID = 'klavi-preview';
@@ -8,20 +10,27 @@ const PREVIEW_STOP_ID = 'klavi-preview';
 /** The slice of a smplr instrument the engine uses; narrowed so tests can fake it. */
 export type Instrument = Pick<Smplr, 'start' | 'stop' | 'dispose'> & { readonly ready: Promise<unknown> };
 
-export type InstrumentFactory = (ctx: BaseAudioContext, sound: SoundInfo, onLoadProgress?: (progress: LoadProgress) => void) => Instrument;
+export type InstrumentFactory = (
+  ctx: BaseAudioContext,
+  sound: SoundInfo,
+  destination: AudioNode,
+  onLoadProgress?: (progress: LoadProgress) => void,
+) => Instrument;
 
-/** Builds the smplr instrument for a sound from the catalog. */
-export const createInstrument: InstrumentFactory = (ctx, sound, onLoadProgress) => {
+/** Builds the smplr instrument for a sound from the catalog, playing into `destination`. */
+export const createInstrument: InstrumentFactory = (ctx, sound, destination, onLoadProgress) => {
   const source = sound.source;
   switch (source.kind) {
     case 'grand':
-      return SplendidGrandPiano(ctx, { onLoadProgress });
+      return SplendidGrandPiano(ctx, { destination, onLoadProgress });
     case 'electric':
-      return ElectricPiano(ctx, { instrument: source.instrument, onLoadProgress });
+      return ElectricPiano(ctx, { instrument: source.instrument, destination, onLoadProgress });
     case 'soundfont':
-      return Soundfont(ctx, { instrument: source.instrument, onLoadProgress });
+      return Soundfont(ctx, { instrument: source.instrument, destination, onLoadProgress });
   }
 };
+
+export type ToneChainFactory = (ctx: AudioContext) => ToneChain;
 
 let shared: AudioEngine | null = null;
 
@@ -61,6 +70,10 @@ interface Pending {
  * Changing the sound never leaves the player in silence: the current
  * instrument keeps playing until the new one has loaded, then they swap.
  *
+ * Every instrument plays through the tone chain (EQ, chorus, delay, reverb;
+ * see ToneRack), set from the loaded map with setTone(). The song's
+ * recording and the metronome don't go through it.
+ *
  * Create it from a user gesture: browsers keep an AudioContext suspended
  * until the page has been interacted with.
  */
@@ -79,10 +92,35 @@ export class AudioEngine {
   /** When false the player's notes make no sound (use the keyboard's own speakers). */
   liveSound = true;
 
+  private chain: ToneChain | null = null;
+  private tone: MapTone | undefined = undefined;
+  private toneBpm = 120;
+
   constructor(
     readonly ctx: AudioContext = new AudioContext({ latencyHint: 'interactive' }),
     private readonly create: InstrumentFactory = createInstrument,
+    private readonly createChain: ToneChainFactory = (c) => new ToneRack(c),
   ) {}
+
+  /**
+   * The effects the instruments play through: the loaded map's tone (undefined
+   * plays dry). `bpm` is the tempo the song is heard at (the map's tempo times
+   * the playback speed), so tempo-synced delays stay on the beat.
+   */
+  setTone(tone: MapTone | undefined, bpm: number): void {
+    this.tone = tone;
+    this.toneBpm = bpm;
+    this.chain?.apply(tone, bpm);
+  }
+
+  /** Where instruments connect; the chain is built with the first instrument. */
+  private get output(): AudioNode {
+    if (!this.chain) {
+      this.chain = this.createChain(this.ctx);
+      this.chain.apply(this.tone, this.toneBpm);
+    }
+    return this.chain.input;
+  }
 
   /** Some sound is ready to play (possibly the previous one while a new one loads). */
   get isLoaded(): boolean {
@@ -121,7 +159,7 @@ export class AudioEngine {
     if (this.instrumentSound === id) return Promise.resolve();
     if (this.pending?.id === id) return this.pending.promise;
 
-    const instrument = this.create(this.ctx, soundInfo(id), onProgress);
+    const instrument = this.create(this.ctx, soundInfo(id), this.output, onProgress);
     const pending: Pending = {
       id,
       instrument,
@@ -192,11 +230,17 @@ export class AudioEngine {
     this.audition([note], velocity, duration);
   }
 
-  /** Play a few notes together briefly (e.g. to hear a newly chosen sound). */
-  audition(notes: readonly number[], velocity = 80, duration = 0.35): void {
+  /**
+   * Play a few notes briefly (e.g. to hear a newly chosen sound): together, or
+   * one after another `spacing` seconds apart.
+   */
+  audition(notes: readonly number[], velocity = 80, duration = 0.35, spacing = 0): void {
     if (!this.instrument) return;
     this.instrument.stop({ stopId: PREVIEW_STOP_ID });
-    for (const note of notes) this.instrument.start({ note, velocity, duration, stopId: PREVIEW_STOP_ID });
+    const at = this.ctx.currentTime;
+    notes.forEach((note, i) => {
+      this.instrument!.start({ note, velocity, duration, time: spacing > 0 ? at + i * spacing : undefined, stopId: PREVIEW_STOP_ID });
+    });
   }
 
   allNotesOff(): void {
@@ -211,6 +255,8 @@ export class AudioEngine {
     this.pending?.instrument.dispose();
     this.instrument = null;
     this.pending = null;
+    this.chain?.dispose();
+    this.chain = null;
     if (this.ctx.state !== 'closed') await this.ctx.close();
   }
 

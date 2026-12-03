@@ -9,6 +9,7 @@ import {
   type MeterPoint,
   type TempoPoint,
 } from '../map/types';
+import type { MapTone } from '../map/tone';
 
 /**
  * The editor's working copy of a map. Immutable: every edit returns a new doc,
@@ -55,6 +56,8 @@ export interface EditorDoc {
   /** Sorted by tick, then pitch. */
   notes: EditorNote[];
   audio: AudioTrack | null;
+  /** The map's effects; undefined until first changed, so opening an older map doesn't change it. */
+  tone?: MapTone;
   nextId: number;
 }
 
@@ -121,7 +124,7 @@ export function docFromMap(map: KlaviMap): EditorDoc {
     };
   }
 
-  return {
+  const doc: EditorDoc = {
     meta: { ...map.meta },
     ppq: map.ppq,
     tempo: map.tempo.length ? map.tempo.map((t) => ({ ...t })) : [{ tick: 0, bpm: 120 }],
@@ -131,6 +134,8 @@ export function docFromMap(map: KlaviMap): EditorDoc {
     audio,
     nextId,
   };
+  if (map.tone) doc.tone = map.tone;
+  return doc;
 }
 
 export function mapFromDoc(doc: EditorDoc): KlaviMap {
@@ -160,6 +165,7 @@ export function mapFromDoc(doc: EditorDoc): KlaviMap {
       clips: doc.audio.clips.map(({ sourceStartMs, sourceEndMs, startMs, rate }) => ({ sourceStartMs, sourceEndMs, startMs, rate })),
     };
   }
+  if (doc.tone) map.tone = doc.tone;
   return map;
 }
 
@@ -319,6 +325,11 @@ export function setMeter(doc: EditorDoc, beats: number, unit: number): EditorDoc
 
 export function setMeta(doc: EditorDoc, patch: Partial<EditorDoc['meta']>): EditorDoc {
   return { ...doc, meta: { ...doc.meta, ...patch } };
+}
+
+/** Set the map's effects (see map/tone.ts). Tones are immutable too: pass a new object to change one. */
+export function setTone(doc: EditorDoc, tone: MapTone): EditorDoc {
+  return doc.tone === tone ? doc : { ...doc, tone };
 }
 
 /** Set the cover image (a data URL), or remove it with null. */

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type WheelEvent } from 'react';
+import { soundInfo, type SoundId } from '../engine/audio/sounds';
 import type { Game } from '../engine/Game';
 import { isTyping } from '../engine/input/keyboardInput';
 import type { SongRecord } from '../engine/judge/bests';
@@ -35,6 +36,8 @@ interface SongStats {
   bpm: number;
   notes: number;
   difficulty: Difficulty;
+  /** The instrument the song brings, or null when it plays on the player's sound. */
+  sound: SoundId | null;
 }
 
 const HANDS: { value: HandSelection; label: string }[] = [
@@ -353,6 +356,12 @@ function SongDetail({
           <span className="label-k">Difficulty</span>
           <span className="stat-v">{stats ? <DifficultyBars level={stats.difficulty} /> : '–'}</span>
         </div>
+        {stats?.sound && (
+          <div className="stat" title="This song brings its own instrument; songs without one play on your sound (Settings)">
+            <span className="label-k">Sound</span>
+            <span className="stat-v">{soundInfo(stats.sound).name}</span>
+          </div>
+        )}
       </div>
 
       <FitLine game={game} />
@@ -496,6 +505,7 @@ function songStats(songs: LibrarySong[], hands: HandSelection): Map<string, Song
       bpm: Math.round(song.map.tempo[0]?.bpm ?? 120),
       notes: chart.player.length,
       difficulty: estimateDifficulty(chart),
+      sound: song.map.tone?.sound ?? null,
     });
   }
   return stats;

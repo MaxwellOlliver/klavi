@@ -88,13 +88,14 @@ export function GameStage({ game, onGame, onEdit, covered }: Props) {
 /** While the sound's samples load, or the song's recording is fitted to the chosen speed, before a run. */
 function LoadingNotice() {
   const settings = useKlavi((s) => s.settings);
+  const sound = useKlavi((s) => s.song?.sound ?? s.settings.sound);
   const progress = useKlavi((s) => s.audioProgress);
   const preparingSong = useKlavi((s) => s.preparingSong);
   const fraction = !preparingSong && progress?.total ? progress.loaded / progress.total : null;
 
   return (
     <div className="menu-overlay menu-overlay-quiet" role="status">
-      <div className="kicker">{preparingSong ? 'Preparing the song' : `Loading ${soundInfo(settings.sound).name.toLowerCase()}`}</div>
+      <div className="kicker">{preparingSong ? 'Preparing the song' : `Loading ${soundInfo(sound).name.toLowerCase()}`}</div>
       <div className="loading-bar">
         <i style={{ width: fraction === null ? '12%' : `${Math.round(fraction * 100)}%` }} className={fraction === null ? 'loading-indeterminate' : ''} />
       </div>

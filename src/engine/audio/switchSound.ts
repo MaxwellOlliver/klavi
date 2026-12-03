@@ -7,10 +7,11 @@ const TRY_CHORD = [48, 60, 64, 67];
 
 /**
  * Switch to a newly chosen sound: load it (the current one keeps playing
- * meanwhile), report progress in the store, then play a chord. Call it from
- * the click that chose the sound, so the AudioContext can resume.
+ * meanwhile), report progress in the store, then play a chord (`audition`).
+ * Call it from the click that chose the sound, so the AudioContext can
+ * resume. A song bringing its own sound switches quietly (`audition` false).
  */
-export function switchSound(audio: AudioEngine, store: KlaviStore, id: SoundId): void {
+export function switchSound(audio: AudioEngine, store: KlaviStore, id: SoundId, audition = true): void {
   audio.setSound(id);
   if (audio.playingSound === id) {
     store.setState({ soundLoading: null, soundError: null });
@@ -26,8 +27,8 @@ export function switchSound(audio: AudioEngine, store: KlaviStore, id: SoundId):
     .then(
       () => {
         if (audio.sound !== id) return; // another sound was chosen meanwhile; its own call reports it
-        store.setState({ soundLoading: null, audioReady: true });
-        audio.audition(TRY_CHORD, 70, 1.2);
+        store.setState({ soundLoading: null, ...(audio.ctx.state === 'running' ? { audioReady: true } : {}) });
+        if (audition) audio.audition(TRY_CHORD, 70, 1.2);
       },
       (err: unknown) => {
         if (audio.sound !== id) return;

@@ -6,6 +6,8 @@
  * converted to milliseconds once, at load time (see compile.ts).
  */
 
+import type { MapTone } from './tone';
+
 export type Hand = 'L' | 'R';
 export type PartRole = 'player' | 'accompaniment';
 export type MapLicense = 'public-domain' | 'cc-by' | 'cc-by-sa' | 'original' | 'unknown';
@@ -94,6 +96,8 @@ export interface KlaviMap {
   parts: MapPart[];
   /** Optional audio track (added by the editor; older maps have none). */
   audio?: MapAudio;
+  /** The effects the notes play through (see tone.ts). Without one the map plays dry. */
+  tone?: MapTone;
 }
 
 /** Smallest keyboard Klavi supports (decided: 49 keys, no octave folding). */

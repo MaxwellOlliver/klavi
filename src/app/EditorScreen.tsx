@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { Editor } from '../engine/editor/Editor';
 import { mapFromDoc } from '../engine/editor/doc';
 import type { DecodedAudio } from '../engine/editor/AudioSource';
@@ -12,7 +12,11 @@ import { downloadPackage } from './download';
 import { tileFor } from './tiles';
 import { EditorPanel } from './EditorPanel';
 import { EditorToolbar } from './EditorToolbar';
+import { HelpModal } from './HelpModal';
+import { TONE_COLORS, TONE_ORDER, ToneModal } from './ToneModal';
 import { useEditor } from './useEditor';
+import { useKlavi } from './useKlavi';
+import { soundInfo } from '../engine/audio/sounds';
 
 interface Props {
   /** The Studio map to edit. */
@@ -25,7 +29,8 @@ const SAVE_DELAY_MS = 400;
 
 /**
  * The editor for one Studio map: its header (back to Studio, cover, title,
- * undo, Export, Play it), the toolbar, the piano roll and the panel on the right.
+ * undo, help, Tone, Export, Play it), the toolbar, the piano roll and the
+ * panel on the right. Tone and help open as dialogs over it.
  * Edits save to the map shortly after they happen, and its audio file with it.
  */
 export function EditorScreen({ mapId, onPlay }: Props) {
@@ -33,6 +38,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [dialog, setDialog] = useState<'tone' | 'help' | null>(null);
 
   // Mount the editor once per map (StrictMode mounts twice in development; each mount cleans up after itself).
   useEffect(() => {
@@ -116,7 +122,17 @@ export function EditorScreen({ mapId, onPlay }: Props) {
 
   return (
     <div className="editor">
-      <EditorHeader editor={editor} mapId={mapId} saving={saving} onPlay={() => editor && onPlay(editor.exportMap(), editor.exportAudio(), mapId)} />
+      <EditorHeader
+        editor={editor}
+        mapId={mapId}
+        saving={saving}
+        onPlay={() => editor && onPlay(editor.exportMap(), editor.exportAudio(), mapId)}
+        onTone={() => {
+          void editor?.enableAudio(); // a click: unlock sound so the knobs are heard straight away
+          setDialog('tone');
+        }}
+        onHelp={() => setDialog('help')}
+      />
       <EditorToolbar editor={editor} />
       <div className="editor-body">
         <main
@@ -132,15 +148,19 @@ export function EditorScreen({ mapId, onPlay }: Props) {
         >
           <div className="editor-canvas" ref={hostRef} />
           <PianoLoading />
+          <SoundOff editor={editor} />
           {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), an image for the cover, a .klavi, a .mid or a .klavi.json</div>}
         </main>
         <EditorPanel editor={editor} />
       </div>
+      {dialog === 'tone' && editor && <ToneModal editor={editor} onClose={() => setDialog(null)} />}
+      {dialog === 'help' && <HelpModal onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
-function EditorHeader({ editor, mapId, saving, onPlay }: { editor: Editor | null; mapId: string; saving: boolean; onPlay: () => void }) {
+function EditorHeader(props: { editor: Editor | null; mapId: string; saving: boolean; onPlay: () => void; onTone: () => void; onHelp: () => void }) {
+  const { editor, mapId, saving, onPlay } = props;
   const title = useEditor((s) => s.doc?.meta.title ?? '');
   const noteCount = useEditor((s) => s.doc?.notes.length ?? 0);
   const canUndo = useEditor((s) => s.canUndo);
@@ -158,6 +178,8 @@ function EditorHeader({ editor, mapId, saving, onPlay }: { editor: Editor | null
       <div className="spacer" />
       <ToolButton icon="undo" label="Undo (Ctrl+Z)" onClick={() => editor?.undo()} disabled={!canUndo} />
       <ToolButton icon="redo" label="Redo (Ctrl+Shift+Z)" onClick={() => editor?.redo()} disabled={!canRedo} />
+      <ToolButton icon="help" label="How to edit, and keyboard shortcuts" onClick={props.onHelp} />
+      <ToneButton onClick={props.onTone} disabled={!editor} />
       <button
         className="btn-soft"
         onClick={() => {
@@ -239,12 +261,58 @@ const ImageIcon = () => (
   </svg>
 );
 
+/** Opens the tone window; its LEDs show which effects the map uses. */
+function ToneButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+  const tone = useEditor((s) => s.doc?.tone);
+  const active = TONE_ORDER.filter((m) => tone?.[m].on);
+  return (
+    <button
+      type="button"
+      className="btn-soft tone-btn"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={`Tone${active.length ? ` (${active.join(', ')} on)` : ''}`}
+      title={`The instrument and the map's effects${active.length ? ` (${active.join(', ')} on)` : ''}`}
+    >
+      <Icon name="knob" />
+      Tone
+      <span className="tone-leds" aria-hidden="true">
+        {TONE_ORDER.map((m) => (
+          <i key={m} className={tone?.[m].on ? 'tone-led-on' : ''} style={{ '--led': TONE_COLORS[m] } as CSSProperties} />
+        ))}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Browsers start sound only after a click or key press on the page; a MIDI
+ * key doesn't count. Until then this says so, with a button that unlocks it.
+ */
+function SoundOff({ editor }: { editor: Editor | null }) {
+  const audioReady = useKlavi((s) => s.audioReady);
+  if (audioReady || !editor) return null;
+  return (
+    <div className="ed-soundoff" role="status">
+      <span>Sound starts after a click on the page (a MIDI key doesn't count).</span>
+      <button type="button" className="btn-soft" onClick={() => void editor.enableAudio()}>
+        Enable sound
+      </button>
+    </div>
+  );
+}
+
+/** While a sound loads: the first one, or the map's instrument after opening it or picking another. */
 function PianoLoading() {
   const piano = useEditor((s) => s.piano);
-  if (!piano.loading) return null;
+  const switching = useKlavi((s) => s.soundLoading);
+  const progress = piano.loading ? piano : switching;
+  if (!progress) return null;
+  const name = switching ? soundInfo(switching.id).name : 'sound';
   return (
     <div className="ed-toast" role="status">
-      Loading sound{piano.total ? ` · ${piano.loaded} / ${piano.total}` : '…'}
+      Loading {name}
+      {progress.total ? ` · ${progress.loaded} / ${progress.total}` : '…'}
     </div>
   );
 }

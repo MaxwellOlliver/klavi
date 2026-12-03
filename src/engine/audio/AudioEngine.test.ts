@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AudioEngine, type Instrument, type InstrumentFactory } from './AudioEngine';
+import { DEFAULT_TONE, type MapTone } from '../map/tone';
 import { DEFAULT_SOUND, isSoundId, SOUNDS } from './sounds';
+import type { ToneChain } from './ToneRack';
 
 interface FakeInstrument extends Instrument {
   sound: string;
@@ -10,9 +12,16 @@ interface FakeInstrument extends Instrument {
   fail(): void;
 }
 
+interface FakeChain extends ToneChain {
+  applied: { tone: MapTone | undefined; bpm: number }[];
+}
+
 function setup() {
   const made: FakeInstrument[] = [];
-  const factory: InstrumentFactory = (_ctx, sound) => {
+  const destinations: AudioNode[] = [];
+  const chains: FakeChain[] = [];
+  const factory: InstrumentFactory = (_ctx, sound, destination) => {
+    destinations.push(destination);
     let finish = () => {};
     let fail = () => {};
     const ready = new Promise<void>((resolve, reject) => {
@@ -38,8 +47,18 @@ function setup() {
     made.push(fake);
     return fake;
   };
-  const ctx = { state: 'running' } as unknown as AudioContext;
-  return { engine: new AudioEngine(ctx, factory), made };
+  const ctx = { state: 'running', currentTime: 0 } as unknown as AudioContext;
+  const createChain = () => {
+    const chain: FakeChain = {
+      input: { name: `chain ${chains.length}` } as unknown as AudioNode,
+      applied: [],
+      apply: (tone, bpm) => chain.applied.push({ tone, bpm }),
+      dispose: () => {},
+    };
+    chains.push(chain);
+    return chain;
+  };
+  return { engine: new AudioEngine(ctx, factory, createChain), made, destinations, chains };
 }
 
 describe('sound catalog', () => {
@@ -132,5 +151,41 @@ describe('AudioEngine sound switching', () => {
     expect(engine.playingSound).toBe('grand');
     engine.noteOn(60, 80);
     expect(made[0]!.started).toEqual([60]);
+  });
+});
+
+describe('AudioEngine tone', () => {
+  const reverb: MapTone = { ...DEFAULT_TONE, reverb: { ...DEFAULT_TONE.reverb, on: true } };
+
+  it('plays every instrument through one tone chain', async () => {
+    const { engine, made, destinations, chains } = setup();
+    const first = engine.load();
+    made[0]!.finish();
+    await first;
+    engine.setSound('wurlitzer');
+    const second = engine.load();
+    made[1]!.finish();
+    await second;
+    expect(chains).toHaveLength(1);
+    expect(destinations).toEqual([chains[0]!.input, chains[0]!.input]);
+  });
+
+  it('keeps a tone set before any sound loads and applies it to the chain', () => {
+    const { engine, chains } = setup();
+    engine.setTone(reverb, 96);
+    expect(chains).toHaveLength(0); // no AudioContext work until something plays
+    void engine.load();
+    expect(chains[0]!.applied.at(-1)).toEqual({ tone: reverb, bpm: 96 });
+  });
+
+  it('passes later tone changes straight to the chain', () => {
+    const { engine, chains } = setup();
+    void engine.load();
+    engine.setTone(reverb, 120);
+    engine.setTone(undefined, 120);
+    expect(chains[0]!.applied.slice(-2)).toEqual([
+      { tone: reverb, bpm: 120 },
+      { tone: undefined, bpm: 120 },
+    ]);
   });
 });

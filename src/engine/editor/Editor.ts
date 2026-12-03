@@ -11,6 +11,8 @@ import type { InputEvent } from '../input/types';
 import { importMidi } from '../map/importMidi';
 import { PACKAGE_FILE, unpackKlavi } from '../map/klaviPackage';
 import { TempoMap } from '../map/tempo';
+import type { SoundId } from '../audio/sounds';
+import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
 import type { Hand, KlaviMap, MeterPoint, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
@@ -18,6 +20,7 @@ import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './Au
 import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
+  bpmOf,
   clipAt,
   clipById,
   deleteClip,
@@ -45,6 +48,7 @@ import {
   setMeter,
   setNotesPart,
   setTempo,
+  setTone,
   splitClip,
   stretchClip,
   trimClipEnd,
@@ -85,6 +89,8 @@ const MIDI_FILE = /\.(mid|midi)$/i;
 const MAP_FILE = /\.json$/i;
 /** Velocity of notes placed with the mouse. */
 const PLACED_VELOCITY = 90;
+/** Played by tryTone(): a rising arpeggio, so delay and reverb tails are easy to hear. */
+const TRY_PHRASE = [48, 55, 60, 64, 67, 72, 76];
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const trackGain = (track: AudioTrack) => (track.muted ? 0 : track.gain);
 
@@ -119,6 +125,10 @@ export class Editor {
   private clipboard: NewNote[] = [];
 
   private audio: AudioEngine | null = null;
+  /** The tone and tempo last handed to the audio engine, so a drag doesn't resend it every frame. */
+  private toneSent: { tone: MapTone | undefined; bpm: number } | null = null;
+  /** Play a chord once the next sound switch is ready (an instrument was picked, not a map opened). */
+  private auditionSound = false;
   private clock: TransportClock | null = null;
   private starting = false;
   private scheduler: AccompanimentScheduler | null = null;
@@ -195,7 +205,9 @@ export class Editor {
       if (s.prefs !== prev.prefs) this.applyPrefs(s.prefs, prev.prefs);
     });
     const unsubscribeSound = klavi.subscribe((s, prev) => {
-      if (s.settings.sound !== prev.settings.sound) switchSound(sharedAudioEngine(), klavi, s.settings.sound);
+      if (s.settings.sound === prev.settings.sound) return;
+      this.auditionSound = true; // the player picked a new sound: play a chord once it's ready
+      this.syncSound(); // (a map with its own sound keeps it)
     });
     this.unsubscribe = () => {
       unsubscribePrefs();
@@ -242,10 +254,10 @@ export class Editor {
     try {
       if (PACKAGE_FILE.test(file.name)) {
         const { map, audio } = unpackKlavi(new Uint8Array(await file.arrayBuffer()));
-        this.loadMap(this.keepingCover(map));
+        this.loadMap(this.keepingLook(map));
         if (audio) await this.loadAudio(new Blob([audio.bytes as BlobPart]), audio.name);
-      } else if (MIDI_FILE.test(file.name)) this.loadMap(this.keepingCover(importMidi(await file.arrayBuffer(), file.name)));
-      else if (MAP_FILE.test(file.name)) this.loadMap(this.keepingCover(parseKlaviMap(JSON.parse(await file.text()))));
+      } else if (MIDI_FILE.test(file.name)) this.loadMap(this.keepingLook(importMidi(await file.arrayBuffer(), file.name)));
+      else if (MAP_FILE.test(file.name)) this.loadMap(this.keepingLook(parseKlaviMap(JSON.parse(await file.text()))));
       else if (file.type.startsWith('audio/') || AUDIO_FILE.test(file.name)) await this.loadAudio(file, file.name);
       else throw new Error('Klavi opens .klavi packages, .mid files, .json maps and audio files (MP3, OGG, WAV…).');
     } catch (err) {
@@ -253,10 +265,13 @@ export class Editor {
     }
   }
 
-  /** A file opened over this map keeps the map's cover unless it brings its own (a .mid never has one). */
-  private keepingCover(map: KlaviMap): KlaviMap {
-    const cover = this.history.present.meta.cover;
-    return cover && !map.meta.cover ? { ...map, meta: { ...map.meta, cover } } : map;
+  /** A file opened over this map keeps the map's cover and tone unless it brings its own (a .mid never has either). */
+  private keepingLook(map: KlaviMap): KlaviMap {
+    const { meta, tone } = this.history.present;
+    let kept = map;
+    if (meta.cover && !kept.meta.cover) kept = { ...kept, meta: { ...kept.meta, cover: meta.cover } };
+    if (tone && !kept.tone) kept = { ...kept, tone };
+    return kept;
   }
 
   static isMapFile(file: File): boolean {
@@ -547,6 +562,32 @@ export class Editor {
     if (next !== doc) this.commit(next);
   }
 
+  /**
+   * Set the map's effects. Knob turns pass a `coalesce` key (one per knob),
+   * so a whole turn is one undo step; presets and switches are a step each.
+   */
+  setTone(tone: MapTone, coalesce?: string): void {
+    this.commit(setTone(this.history.present, tone), coalesce);
+  }
+
+  /**
+   * Set the map's instrument, saved in its tone; null plays it on the
+   * player's own sound. One undo step. The new sound loads (the old one plays
+   * meanwhile) and plays a chord when it's ready. Call from the click.
+   */
+  setInstrument(sound: SoundId | null): void {
+    const doc = this.history.present;
+    if ((doc.tone?.sound ?? null) === sound) return;
+    this.auditionSound = true;
+    this.commit(setTone(doc, withSound(doc.tone ?? DEFAULT_TONE, sound)));
+  }
+
+  /** Play a short phrase through the tone, to hear it without a keyboard. Call from a click. */
+  async tryTone(): Promise<void> {
+    const audio = this.audio ?? (await this.enableAudio());
+    audio?.audition(TRY_PHRASE, 84, 1.1, 0.13);
+  }
+
   selectClip(id: number | null): void {
     this.selectedClipId = id;
     if (id !== null) this.selected = new Set();
@@ -615,6 +656,7 @@ export class Editor {
     this.click?.dispose();
     this.trackPlayer?.dispose();
     this.audio?.allNotesOff(); // the engine itself is shared with the game
+    (this.audio ?? existingAudioEngine())?.setTone(undefined, 120); // whatever opens next sets its own
   }
 
   // ── Audio and MIDI ─────────────────────────────────────────────────
@@ -622,11 +664,10 @@ export class Editor {
   /** Unlock audio and load the chosen sound. Call from a click or key press. */
   async enableAudio(): Promise<AudioEngine | null> {
     const audio = sharedAudioEngine();
-    const { liveSound, sound } = this.klavi.getState().settings;
-    audio.liveSound = liveSound;
-    audio.setSound(sound);
+    audio.liveSound = this.klavi.getState().settings.liveSound;
     await audio.resume();
     if (!audio.isLoaded) {
+      audio.setSound(this.wantedSound());
       this.store.setState({ piano: { loading: true, loaded: 0, total: 0 } });
       try {
         await audio.load((p) => this.store.setState({ piano: { loading: true, loaded: p.loaded, total: p.total } }));
@@ -639,7 +680,11 @@ export class Editor {
     }
     this.klavi.setState({ audioReady: true });
     this.audio = audio;
-    return this.destroyed ? null : audio;
+    if (this.destroyed) return null;
+    this.syncSound(); // the game may have left another song's sound loaded
+    this.toneSent = null;
+    this.syncTone();
+    return audio;
   }
 
   private async connectMidi(): Promise<void> {
@@ -1176,9 +1221,39 @@ export class Editor {
       if (this.selectedClipId !== null && !clipById(doc, this.selectedClipId)) this.selectedClipId = null;
       this.syncPlayback(doc);
     }
+    this.syncTone();
+    this.syncSound();
     this.publish();
     this.emitPosition();
     this.requestDraw();
+  }
+
+  /** The sound the map plays on: its own instrument, else the player's. */
+  private wantedSound(): SoundId {
+    return this.history.present.tone?.sound ?? this.klavi.getState().settings.sound;
+  }
+
+  /**
+   * Switch the audio engine to the map's sound when it changed (opening a
+   * map, picking an instrument, undo). The previous sound plays until the new
+   * one is ready; only a picked instrument plays a chord when it is.
+   */
+  private syncSound(): void {
+    const audition = this.auditionSound;
+    this.auditionSound = false;
+    const audio = this.audio ?? existingAudioEngine();
+    const wanted = this.wantedSound();
+    if (audio && audio.sound !== wanted) switchSound(audio, this.klavi, wanted, audition);
+  }
+
+  /** Hand the map's tone to the audio engine when it or the tempo (for synced delays) changed. */
+  private syncTone(): void {
+    const audio = this.audio ?? existingAudioEngine();
+    const doc = this.history.present;
+    const bpm = bpmOf(doc);
+    if (!audio || (this.toneSent && this.toneSent.tone === doc.tone && this.toneSent.bpm === bpm)) return;
+    audio.setTone(doc.tone, bpm);
+    this.toneSent = { tone: doc.tone, bpm };
   }
 
   private syncPlayback(doc: EditorDoc): void {
