@@ -1,0 +1,42 @@
+/* Choices (components/Choices.tsx): one choice out of a few, as words; the chosen one is underlined. */
+
+.choices {
+  display: flex;
+  gap: 18px;
+}
+
+.choice {
+  appearance: none;
+  position: relative;
+  padding: 0 0 5px;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.choice:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.choice:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.choice-on {
+  color: #fff;
+}
+
+.choice-on::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+}

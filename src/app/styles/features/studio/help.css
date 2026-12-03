@@ -1,0 +1,43 @@
+/* The editor's help dialog. */
+
+.ed-help {
+  font-size: 13px;
+}
+
+.help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 24px 24px;
+}
+
+.help-body p {
+  margin: 0;
+}
+
+.help-body .label-k {
+  margin-top: 6px;
+}
+
+.help-keys {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.help-keys div {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 10px;
+}
+
+.help-keys dt {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.help-keys dd {
+  margin: 0;
+  color: var(--text-muted);
+}

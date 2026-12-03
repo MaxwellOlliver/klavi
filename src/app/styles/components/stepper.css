@@ -1,0 +1,36 @@
+/* Stepper (components/Stepper.tsx): a value with ‹ › on either side. */
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.stepper-arrow {
+  appearance: none;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font-size: 19px;
+  line-height: 1;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.stepper-arrow:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.stepper-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.stepper-value {
+  min-width: 42px;
+  text-align: center;
+  font-weight: 600;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}

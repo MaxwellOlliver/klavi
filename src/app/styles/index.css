@@ -1,0 +1,32 @@
+/*
+ * Klavi's styles, one global stylesheet split by what it styles.
+ * The order below is the cascade order: later files win ties, so keep it.
+ */
+
+@import './base.css';
+@import './shell.css';
+@import './common.css';
+@import './components/buttons.css';
+@import './components/fields.css';
+@import './components/toggle.css';
+@import './components/choices.css';
+@import './components/stepper.css';
+@import './components/kbd.css';
+@import './components/select.css';
+@import './components/slider.css';
+@import './components/number-field.css';
+@import './components/knob.css';
+@import './components/modal.css';
+@import './components/tool-button.css';
+@import './features/keyboard.css';
+@import './features/play/song-select.css';
+@import './features/play/overlays.css';
+@import './features/settings.css';
+@import './features/studio/library.css';
+@import './features/studio/editor.css';
+@import './features/studio/toolbar.css';
+@import './features/studio/audio-lane.css';
+@import './features/studio/context-bar.css';
+@import './features/studio/map-drawer.css';
+@import './features/studio/help.css';
+@import './features/studio/tone.css';

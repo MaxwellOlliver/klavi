@@ -1,0 +1,251 @@
+/* Studio: the map library. */
+
+.studio-lib {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.studio-glow {
+  position: fixed;
+  left: -200px;
+  top: -300px;
+  width: 760px;
+  height: 760px;
+  border-radius: 50%;
+  background: var(--primary);
+  filter: blur(130px);
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+.studio-lib .neon-floor {
+  position: fixed;
+}
+
+.studio-content {
+  position: relative;
+  z-index: 1;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 100px 56px 56px;
+}
+
+.studio-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.studio-head h1 {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+
+.studio-sub {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--text-faint);
+}
+
+.studio-error {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.studio-filters {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 30px;
+}
+
+.studio-search {
+  flex: 0 0 280px;
+}
+
+.studio-none {
+  margin: 24px 0 0;
+  color: var(--text-faint);
+}
+
+.map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 26px 24px;
+  margin-top: 22px;
+}
+
+.map-card {
+  min-width: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.map-card:focus-visible .map-thumb {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.map-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  background-size: cover;
+  background-position: center;
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s;
+}
+
+.map-card:hover .map-thumb {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 30px -12px rgba(0, 0, 0, 0.85);
+}
+
+.map-badge {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  background: rgba(3, 3, 8, 0.5);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.map-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  background: rgba(3, 3, 8, 0.42);
+  opacity: 0;
+  transition: opacity 0.2s;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.map-card:hover .map-open,
+.map-card:focus-visible .map-open {
+  opacity: 1;
+}
+
+.map-more {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(3, 3, 8, 0.35);
+  color: #fff;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.map-card:hover .map-more,
+.map-more[aria-expanded='true'],
+.map-more:focus-visible {
+  opacity: 1;
+}
+
+.map-menu {
+  position: absolute;
+  right: 6px;
+  top: 40px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(16, 16, 32, 0.98);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  cursor: default;
+}
+
+.map-menu button {
+  appearance: none;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.map-menu button:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.map-menu .map-menu-danger {
+  color: var(--danger);
+}
+
+.map-title {
+  margin-top: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.map-meta {
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.studio-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 96px;
+  text-align: center;
+}
+
+.studio-empty h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.studio-empty p {
+  max-width: 440px;
+  margin: 0 0 14px;
+  color: var(--text-muted);
+}

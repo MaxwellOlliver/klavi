@@ -1,0 +1,197 @@
+/* Keyboard range setup (the card over the game, its key strip) and the keyboard fit line. */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chip {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.chip-accent {
+  background: rgba(255, 226, 122, 0.1);
+  color: var(--accent);
+}
+
+.chip-ok {
+  background: rgba(92, 242, 160, 0.1);
+  color: var(--ok);
+}
+
+/* The keyboard setup is the one card left: a soft panel over the game, no border. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(2, 2, 6, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.card {
+  width: min(440px, 100%);
+  background: rgba(13, 13, 28, 0.96);
+  border-radius: 18px;
+  padding: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+.card h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.card .chips {
+  justify-content: center;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--primary-text);
+}
+
+.setup {
+  width: min(560px, 100%);
+}
+
+.setup-device {
+  margin-top: -6px;
+  font-size: 13px;
+}
+
+.key-strip {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 6px 0 2px;
+}
+
+.ks-white {
+  fill: #c9cfdc;
+}
+
+.ks-black {
+  fill: #161a24;
+  stroke: var(--bg);
+  stroke-width: 0.5;
+}
+
+.ks-white.ks-in {
+  fill: #7dd3fc;
+}
+
+.ks-black.ks-in {
+  fill: #0e7490;
+}
+
+.key-strip .ks-end {
+  fill: var(--right);
+}
+
+.key-strip .ks-candidate {
+  fill: var(--accent);
+  animation: ks-pulse 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes ks-pulse {
+  to {
+    opacity: 0.5;
+  }
+}
+
+.setup-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 132px;
+}
+
+.setup-note {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-note-final {
+  color: var(--text);
+}
+
+.setup-warn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.setup-footer {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+/* Keyboard fit line (song select and the keyboard setup). */
+.fit {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.fit p {
+  margin: 0;
+}
+
+.fit-ok {
+  color: #9ff0c4;
+}
+
+.fit-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #ffa0e4;
+}
+
+/* The keyboard setup's key strip, in the hand colours. */
+.ks-white {
+  fill: #2a2a42;
+}
+
+.ks-black {
+  fill: #06060c;
+  stroke: #34345a;
+}
+
+.ks-white.ks-in {
+  fill: var(--right);
+}
+
+.ks-black.ks-in {
+  fill: #0e8ca0;
+}
+
+.key-strip .ks-end {
+  fill: var(--primary);
+}

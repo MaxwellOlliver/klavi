@@ -1,0 +1,62 @@
+import { Modal } from '@/app/components/Modal';
+
+const SHORTCUTS: [string, string][] = [
+  ['Space', 'Play from the start marker / stop (back to it)'],
+  ['Shift+Space', 'Pause here (the start marker moves)'],
+  ['R', 'Record'],
+  ['M', 'Metronome'],
+  ['Q', 'Quantize selection'],
+  ['B', 'Split clip at the cursor'],
+  ['[ ]', 'Selected notes to the left / right hand'],
+  ['← →', 'Move notes (or the start marker) one grid step'],
+  ['↑ ↓', 'Up / down a semitone (Shift: octave)'],
+  ['Del', 'Delete'],
+  ['Ctrl Z / Y', 'Undo / redo'],
+  ['Ctrl C / V / D', 'Copy / paste at the cursor / duplicate'],
+  ['Ctrl+wheel', 'Zoom in time'],
+  ['Alt+wheel', 'Taller / shorter rows'],
+  ['Alt+drag', 'Ignore the grid (notes can be shorter than a grid step)'],
+];
+
+/** How to edit and record, and the keyboard shortcuts (the editor header's ? button). */
+export function HelpModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="How to edit" className="help" onClose={onClose}>
+      <div className="help-body">
+        <p className="muted ed-help">
+          Double-click the grid to add a note in that lane. Drag a note to move it (up or down changes its lane), drag its right edge to resize it,
+          right-click to delete it. Drag on empty grid to select a box of notes; <kbd>[</kbd> and <kbd>]</kbd> put them in the left or right hand.
+        </p>
+        <p className="muted ed-help">
+          To record, click the bar numbers to set the start marker (the violet flag) and press <kbd>R</kbd>. After a bar of clicks, play along: notes land
+          where you play them. Stop (<kbd>R</kbd> or <kbd>Space</kbd>) and the cursor jumps back to the start marker, ready for another take. The new notes come
+          in selected, so <kbd>Q</kbd> snaps them to the grid.
+        </p>
+        <p className="muted ed-help">
+          <strong>Audio:</strong> drop the song on the timeline, or use Load audio in the audio lane. Drag a clip to line its beats up with the grid; drag its
+          ends to trim, Alt+drag an end to stretch, and hold Shift to snap to the grid. Split (<kbd>B</kbd>) and delete parts to make a shorter version.
+          Click a clip to set its start, speed and trim exactly in the bar at the bottom. The knob and speaker next to the lane&apos;s label set its volume
+          and mute it.
+        </p>
+        <p className="muted ed-help">
+          <strong>Tempo:</strong> hover the metronome button to set the tempo (or tap it), the time signature and the count-in before recording. Changing the tempo keeps notes on their
+          beats but leaves the audio where it is, so set it before placing notes. The cover and title in the header open the map&apos;s details.
+        </p>
+        <p className="muted ed-help">
+          <strong>Tone</strong> (in the header) sets the instrument and the effects the notes play through. Both are saved in the map, so the song sounds
+          the same in song select and in the game.
+        </p>
+        <h3 className="label-k">Keyboard shortcuts</h3>
+        <dl className="help-keys">
+          {SHORTCUTS.map(([keys, what]) => (
+            <div key={keys}>
+              <dt>{keys}</dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="hint">The computer keyboard also plays piano (A–', Z/X octave), so you can record without a MIDI keyboard.</p>
+      </div>
+    </Modal>
+  );
+}

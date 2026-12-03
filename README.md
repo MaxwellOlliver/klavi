@@ -67,7 +67,17 @@ src/
       keyboardLayout.ts   key geometry, range → displayed octaves
   state/store.ts          zustand vanilla store (settings persist to localStorage)
   state/songLibrary.ts    the songs song select lists (imports kept in IndexedDB)
-  app/                    React shell: song select, pause menu, results, settings, Studio
+  app/                    React shell
+    App.tsx               top bar, Play / Studio
+    components/           reusable UI: Base UI controls, knob, modal, icons, sound picker
+    hooks/                store bindings (useKlavi, useMaps, …)
+    lib/                  helpers without React: formatting, note names, song and cover files
+    features/
+      play/               game stage, song select, pause menu, results
+      keyboard/           keyboard range setup and fit line
+      settings/           settings screen
+      studio/             map library, and editor/ for the map editor
+    styles/               global CSS split by area; index.css imports it in cascade order
 ```
 
 Design rules the code follows:

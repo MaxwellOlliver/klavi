@@ -1,0 +1,257 @@
+/* The editor toolbar: transport, record, position, the metronome button and its popover. */
+
+.ed-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-sunken);
+}
+
+.ed-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ed-toolbar .segmented {
+  padding: 2px;
+  gap: 2px;
+}
+
+.ed-toolbar .segment {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.ed-modes,
+.ed-two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.tool-play {
+  color: var(--right);
+}
+
+.tool-record .icon {
+  color: var(--danger);
+}
+
+.tool-record.tool-on {
+  border-color: var(--danger);
+  background: rgba(248, 113, 113, 0.15);
+  color: var(--text);
+  animation: rec-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes rec-pulse {
+  to {
+    background: rgba(248, 113, 113, 0.3);
+  }
+}
+
+.tool-text-only {
+  padding: 0 10px;
+}
+
+.ed-position {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-left: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-bar {
+  min-width: 3.5ch;
+  font-weight: 700;
+}
+
+.ed-time {
+  min-width: 6ch;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.ed-hand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ed-tap {
+  min-width: 72px;
+  user-select: none;
+}
+
+.ed-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 26px;
+  padding: 8px 20px;
+  border: 0;
+  background: #0a0a16;
+}
+
+.ed-toolbar .choices {
+  gap: 14px;
+}
+
+.ed-toolbar .choice {
+  padding-bottom: 3px;
+  font-size: 14px;
+}
+
+.tool-play {
+  width: 32px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.tool-play:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.rec-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 4px;
+  padding: 6px 13px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 84, 112, 0.12);
+  font-size: 13px;
+  font-weight: 600;
+  color: #ff8095;
+  cursor: pointer;
+}
+
+.rec-btn i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff5470;
+}
+
+.rec-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rec-on {
+  color: #fff;
+  animation: rec-glow 1s ease-in-out infinite alternate;
+}
+
+@keyframes rec-glow {
+  from {
+    background: rgba(255, 84, 112, 0.22);
+  }
+  to {
+    background: rgba(255, 84, 112, 0.42);
+  }
+}
+
+.ed-position {
+  margin-left: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.ed-bar {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.ed-time {
+  font-size: 13px;
+  color: var(--text-faint);
+}
+
+.ed-bpm .nf-group {
+  width: 72px;
+}
+
+.sel.ed-narrow {
+  width: 72px;
+  min-width: 0;
+}
+
+/* Toolbar: the metronome button shows the tempo and meter; hover opens its popover */
+.tool-metro {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 8px;
+  cursor: pointer;
+}
+
+.tool-metro-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.tool-metro-meter {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.tool-metro[data-popup-open]:not(.tool-on) {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.pop-positioner {
+  z-index: 60;
+  outline: none;
+}
+
+.pop {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: rgba(15, 15, 30, 0.98);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 0.14s,
+    transform 0.14s;
+  outline: none;
+}
+
+.pop[data-starting-style],
+.pop[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97) translateY(-4px);
+}
+
+.tempo-pop {
+  width: 300px;
+}
+
+.tempo-pop .hint {
+  margin: 0;
+}

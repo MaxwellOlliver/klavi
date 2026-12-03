@@ -1,0 +1,124 @@
+/* Map details drawer: cover, title, composer and license. */
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(2, 2, 6, 0.55);
+  backdrop-filter: blur(3px);
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+  transition: opacity 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.drawer-backdrop[data-starting-style],
+.drawer-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.drawer-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-start;
+  pointer-events: none;
+}
+
+.drawer {
+  width: min(400px, calc(100vw - 48px));
+  height: 100%;
+  overflow-y: auto;
+  background:
+    radial-gradient(120% 40% at 0% 0%, rgba(139, 92, 255, 0.12), transparent 60%),
+    linear-gradient(180deg, #0e0e1d, #08080f);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 30px 0 90px rgba(0, 0, 0, 0.6);
+  outline: none;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  transform: translateX(var(--drawer-swipe-movement-x, 0));
+  transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.drawer[data-starting-style],
+.drawer[data-ending-style] {
+  transform: translateX(-100%);
+}
+
+.drawer[data-swiping] {
+  transition-duration: 0ms;
+  user-select: none;
+}
+
+.drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 24px 32px;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -8px 4px 0;
+}
+
+.drawer-cover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-cover-img {
+  appearance: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background-size: cover;
+  background-position: center;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.drawer-cover-hint {
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(5, 5, 12, 0.7);
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  transition: opacity 0.15s;
+}
+
+.drawer-cover-set .drawer-cover-hint {
+  opacity: 0;
+}
+
+.drawer-cover-img:hover .drawer-cover-hint,
+.drawer-cover-img:focus-visible .drawer-cover-hint {
+  opacity: 1;
+}
+
+.drawer-cover-img:hover,
+.drawer-cover-img:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.drawer-cover-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.drawer-stats {
+  margin: 4px 0 0;
+}

@@ -1,0 +1,270 @@
+/* The editor: layout, header (map button, saved state, Tone button), the piano roll and what floats over it. */
+
+.editor-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editor-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editor-roll {
+  position: absolute;
+  inset: 0;
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+
+.ed-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ed-label {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ed-toast {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  font-size: 13px;
+  color: var(--text-muted);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.editor {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 58px auto minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.ed-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 20px 0 12px;
+  background: #05050c;
+}
+
+.ed-back {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.ed-back:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* The map's cover: a small 16:9 tile; an image icon shows without a cover, and on hover. */
+.ed-title {
+  max-width: 40vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.ed-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.ed-saved::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.ed-saving::before {
+  background: var(--accent);
+}
+
+.ed-select {
+  gap: 10px;
+  font-size: 14px;
+  color: #fff;
+}
+
+.editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.ed-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-faint);
+}
+
+.ed-field > span:first-child {
+  font-weight: 500;
+}
+
+.ed-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-toast {
+  border: 0;
+  background: rgba(13, 13, 28, 0.95);
+}
+
+/* Header: Tone button with an LED per effect */
+.tone-btn {
+  padding: 8px 14px 8px 12px;
+}
+
+.tone-leds {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.tone-leds i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.tone-leds i.tone-led-on {
+  background: var(--led);
+}
+
+/* Sound isn't unlocked yet (no click on the page so far) */
+.ed-soundoff {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 999px;
+  background: rgba(13, 13, 28, 0.95);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ed-soundoff .btn-soft {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+/* Header: cover + title as one button that opens the map's details */
+.ed-map {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px 10px 4px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.ed-map:hover:not(:disabled),
+.ed-map:focus-visible {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ed-map:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ed-map-cover {
+  flex: none;
+  width: 64px;
+  height: 36px;
+  border-radius: 7px;
+  background-size: cover;
+  background-position: center;
+}
+
+.ed-map-edit {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--text-faint);
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+
+.ed-map:hover .ed-map-edit,
+.ed-map:focus-visible .ed-map-edit {
+  background: rgba(139, 92, 255, 0.16);
+  color: var(--primary-text);
+}
+
+/* What went wrong (opening a file, loading audio), over the piano roll */
+.ed-alert {
+  position: absolute;
+  top: 116px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(640px, calc(100% - 48px));
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 77, 109, 0.35);
+  background: rgba(40, 12, 22, 0.95);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  color: #ffc2cd;
+  transform: translateX(-50%);
+}
