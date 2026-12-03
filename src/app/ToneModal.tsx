@@ -15,11 +15,12 @@ import {
   withSound,
 } from '../engine/map/tone';
 import { editorStore, updateEditorPrefs } from '../state/editorStore';
-import { Slider, Toggle } from './controls';
+import { Toggle } from './controls';
 import { Icon } from './editorControls';
 import { Knob, knobScale } from './Knob';
 import { Modal } from './Modal';
 import { soundInfo } from '../engine/audio/sounds';
+import { Select } from './Select';
 import { SoundPicker } from './SoundSelect';
 import { useEditor } from './useEditor';
 import { useKlavi } from './useKlavi';
@@ -85,6 +86,8 @@ const REVERB_KNOBS: KnobSpec<'reverb'>[] = [
 const SYNCED = DELAY_DIVISIONS.filter((d) => d.value !== 'free').sort((a, b) => a.beats - b.beats);
 const shortDivision = (d: DelayDivision) => d.replace('t', 'T');
 
+const PRESET_OPTIONS = TONE_PRESETS.map((p) => ({ value: p.id, label: p.name }));
+
 /** The map's tone. */
 const currentTone = (): MapTone => editorStore.getState().doc?.tone ?? DEFAULT_TONE;
 
@@ -112,24 +115,21 @@ export function ToneModal({ editor, onClose }: { editor: Editor; onClose: () => 
       onClose={onClose}
       header={
         <div className="tone-head">
-          <label className="tone-preset">
-            <span className="label-k">Preset</span>
-            <select
-              className="text"
+          <div className="tone-preset">
+            <span className="label-k" aria-hidden="true">
+              Preset
+            </span>
+            <Select
+              ariaLabel="Preset"
+              className="tone-preset-select"
               value={preset?.id ?? 'custom'}
-              onChange={(e) => {
-                const chosen = TONE_PRESETS.find((p) => p.id === e.target.value);
+              options={preset ? PRESET_OPTIONS : [{ value: 'custom', label: 'Custom' }, ...PRESET_OPTIONS]}
+              onChange={(id: string) => {
+                const chosen = TONE_PRESETS.find((p) => p.id === id);
                 if (chosen) editor.setTone(withSound(chosen.tone, currentTone().sound ?? null)); // a preset is effects: the instrument stays
               }}
-            >
-              {!preset && <option value="custom">Custom</option>}
-              {TONE_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
           <span className="tone-saved" title="The instrument and effects travel with the map: Play it, song select, Export and .klavi files">
             Saved in this map
           </span>
@@ -315,15 +315,13 @@ function Instrument({ editor }: { editor: Editor }) {
   );
 }
 
-/** What you hear while editing; Studio settings, not part of the map. */
+/** What you hear while editing; a Studio setting, not part of the map. (The metronome's volume is in its own popover.) */
 function Monitor() {
   const hearNotes = useEditor((s) => s.prefs.hearNotes);
-  const metronomeVolume = useEditor((s) => s.prefs.metronomeVolume);
   return (
     <section className="tone-monitor">
       <span className="label-k">Studio monitor</span>
       <Toggle label="Hear the notes" description="Play the map's notes during playback" checked={hearNotes} onChange={(v) => updateEditorPrefs({ hearNotes: v })} />
-      <Slider label="Metronome volume" value={metronomeVolume} min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => updateEditorPrefs({ metronomeVolume: v })} />
     </section>
   );
 }

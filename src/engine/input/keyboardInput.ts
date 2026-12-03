@@ -90,10 +90,16 @@ export class KeyboardInput {
 
 const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color']);
 
-/** True when keys should go to a form field instead of the piano (sliders and checkboxes don't count). */
+/**
+ * True when keys should go to a form field instead of the piano and the
+ * editor's shortcuts (sliders and checkboxes don't count). A custom select
+ * (its trigger, role combobox, or its open list) counts like a native one:
+ * Space and letters pick and search its options.
+ */
 export function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
+  if (target.closest('[role="combobox"], [role="listbox"]')) return true;
   return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
 }
 

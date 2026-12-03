@@ -11,6 +11,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@base-ui/react": "1.9.0",
     "@tonejs/midi": "^2.0.28",
     "fflate": "^0.8.3",
     "pixi.js": "^8.23.0",
