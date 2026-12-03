@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { Game } from '../engine/Game';
+import { MODE_NAMES } from '../engine/judge/modes';
 import { updateSettings } from '../state/store';
-import { formatDuration, Kbd, Stepper, Switch } from './controls';
+import { formatDuration, Kbd, Stepper } from './controls';
 import { useKlavi } from './useKlavi';
 
 const HAND_LABELS = { both: 'Both', R: 'Right', L: 'Left' } as const;
 
 /**
  * Over the paused game: the song, the score so far, and Resume / Restart /
- * Back to songs as plain words (arrow keys and Enter work too). Speed and
- * wait mode can change here; hands apply from the next run.
+ * Back to songs as plain words (arrow keys and Enter work too). Speed can
+ * change here; mode and hands are chosen in song select.
  */
 export function PauseMenu({ game }: { game: Game | null }) {
   const song = useKlavi((s) => s.song);
@@ -58,6 +59,12 @@ export function PauseMenu({ game }: { game: Game | null }) {
             <span className="label-k">Combo</span>
             <span className="num">{snapshot.combo}</span>
           </div>
+          {snapshot.health !== null && (
+            <div>
+              <span className="label-k">Health</span>
+              <span className="num">{Math.round(snapshot.health * 100)}%</span>
+            </div>
+          )}
           <div>
             <span className="label-k">Progress</span>
             <span className="num">
@@ -76,9 +83,8 @@ export function PauseMenu({ game }: { game: Game | null }) {
             Speed
             <Stepper label="Speed" value={settings.rate} min={0.25} max={1.5} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(rate) => updateSettings({ rate })} />
           </span>
-          <span>
-            Wait mode
-            <Switch label="Wait mode" checked={settings.waitMode} onChange={(waitMode) => updateSettings({ waitMode })} />
+          <span title="Change the mode in song select; it applies from the next run">
+            Mode <b>{MODE_NAMES[snapshot?.mode ?? settings.mode]}</b>
           </span>
           <span title="Change hands in song select; it applies from the next run">
             Hands <b>{HAND_LABELS[settings.hands]}</b>

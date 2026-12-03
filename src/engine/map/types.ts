@@ -6,6 +6,8 @@
  * converted to milliseconds once, at load time (see compile.ts).
  */
 
+import type { MapTone } from './tone';
+
 export type Hand = 'L' | 'R';
 export type PartRole = 'player' | 'accompaniment';
 export type MapLicense = 'public-domain' | 'cc-by' | 'cc-by-sa' | 'original' | 'unknown';
@@ -78,6 +80,12 @@ export interface KlaviMap {
     license: MapLicense;
     /** Where the notes came from, e.g. a Mutopia URL or "Imported: file.mid". */
     source?: string;
+    /**
+     * The song's cover image, shown as its thumbnail: a base64 data URL
+     * (PNG, JPEG, WebP or GIF; see isCoverImage). Kept small (Studio shrinks
+     * uploads), so it lives in the map and travels with it everywhere.
+     */
+    cover?: string;
   };
   /** Ticks per quarter note. */
   ppq: number;
@@ -88,6 +96,8 @@ export interface KlaviMap {
   parts: MapPart[];
   /** Optional audio track (added by the editor; older maps have none). */
   audio?: MapAudio;
+  /** The effects the notes play through (see tone.ts). Without one the map plays dry. */
+  tone?: MapTone;
 }
 
 /** Smallest keyboard Klavi supports (decided: 49 keys, no octave folding). */

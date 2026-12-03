@@ -5,8 +5,14 @@ export function hueFor(id: string): number {
   return 160 + (h % 190);
 }
 
-/** The tile of a song or map without a cover image: a gradient in its hue. */
-export function tileFor(id: string): string {
+/**
+ * The tile of a song or map, as a CSS background-image: its cover image, or a
+ * gradient in its hue when it has none. Covers only reach maps through
+ * parseKlaviMap or the editor, which accept nothing but base64 data URLs, so
+ * they're safe inside url("…").
+ */
+export function tileFor(id: string, cover?: string): string {
+  if (cover) return `url("${cover}")`;
   const hue = hueFor(id);
   return `linear-gradient(135deg, hsl(${hue} 100% 62%), hsl(${hue + 50} 100% 52%))`;
 }

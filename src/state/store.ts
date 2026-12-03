@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import type { HandSelection } from '../engine/map/compile';
 import type { MidiDeviceInfo, MidiStatus } from '../engine/input/midiInput';
 import type { Grade, Judgment } from '../engine/judge/Judge';
+import { isPlayMode, type PlayMode } from '../engine/judge/modes';
 import type { KeyRange } from '../engine/range/keyRange';
 import type { RangeSetupState } from '../engine/range/RangeSetup';
 import { DEFAULT_SOUND, isSoundId, type SoundId } from '../engine/audio/sounds';
@@ -16,8 +17,8 @@ export interface Settings {
   hands: HandSelection;
   /** Playback rate, 0.25 … 1.5. */
   rate: number;
-  /** Transport freezes at each chord until it is played. */
-  waitMode: boolean;
+  /** How a run plays: practice (wait mode: the transport freezes at each chord until it's played), normal, survival or auto. */
+  mode: PlayMode;
   /** How long (song ms) a note takes to fall from the top to the hit line. */
   scrollMs: number;
   /** Subtracted from input timestamps; positive if you tend to land late because of latency. */
@@ -43,6 +44,8 @@ export interface SongInfo {
   playerNotes: number;
   /** The map's recording: none, plays along, or the map has one but its file wasn't handed over. */
   audio: 'none' | 'ready' | 'missing';
+  /** The instrument the map brings (its tone), or null when it plays on the player's own sound. */
+  sound: SoundId | null;
 }
 
 /** What Klavi remembers about a MIDI keyboard, keyed by deviceKey(). */
@@ -65,8 +68,12 @@ export interface Results {
   skipped: number;
   rate: number;
   hands: HandSelection;
-  /** Wait mode was on: shown as practice, not a real score. */
+  /** The mode the run was played in. */
+  mode: PlayMode;
+  /** Wait mode (practice) was on at some point: shown as practice, not a real score. */
   practice: boolean;
+  /** A survival run that ran out of health before the end. */
+  failed: boolean;
 }
 
 export interface KlaviState {
@@ -109,7 +116,7 @@ export interface KlaviState {
 export const DEFAULT_SETTINGS: Settings = {
   hands: 'R',
   rate: 0.75,
-  waitMode: true,
+  mode: 'practice',
   scrollMs: 2200,
   inputOffsetMs: 0,
   liveSound: true,
@@ -123,8 +130,11 @@ function loadSettings(): Settings {
   try {
     const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const settings: Settings = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+    const { waitMode, ...stored } = JSON.parse(raw) as Partial<Settings> & { waitMode?: unknown };
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...stored };
     if (!isSoundId(settings.sound)) settings.sound = DEFAULT_SOUND; // a sound that's since been removed
+    // Wait mode used to be a switch; it's the practice mode now.
+    if (!isPlayMode(settings.mode)) settings.mode = waitMode === false ? 'normal' : 'practice';
     return settings;
   } catch {
     return DEFAULT_SETTINGS;

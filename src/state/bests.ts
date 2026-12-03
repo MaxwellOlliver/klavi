@@ -39,9 +39,14 @@ function loadRecords(): Record<string, SongRecord> {
 export const bestsStore = createStore<BestsState>()(() => ({ records: loadRecords(), lastRun: null }));
 
 // A run that reaches the results screen is recorded once (results is a new object per run).
+// Auto play isn't the player's run, so it isn't recorded at all.
 klaviStore.subscribe((state, prev) => {
   const { results, song } = state;
   if (state.status !== 'finished' || !results || results === prev.results || !song || results.total === 0) return;
+  if (results.mode === 'auto') {
+    bestsStore.setState({ lastRun: null });
+    return;
+  }
   const key = recordKey(song.fingerprint, results.hands);
   const run: RunRecord = {
     accuracy: results.accuracy,
@@ -51,6 +56,7 @@ klaviStore.subscribe((state, prev) => {
     total: results.total,
     rate: results.rate,
     practice: results.practice,
+    ...(results.failed ? { failed: true } : {}),
     at: Date.now(),
   };
   const previous = bestsStore.getState().records[key];

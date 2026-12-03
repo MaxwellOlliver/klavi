@@ -1,7 +1,21 @@
+import { parseTone } from './tone';
 import { computeRange, type KlaviMap, type MapAudio, type MapPart } from './types';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** A cover bigger than this (characters of data URL, about 1.5 MB of image) is dropped. */
+export const MAX_COVER_CHARS = 2_000_000;
+const COVER_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * A cover the app may show: an inline base64 image of a known type, not too
+ * big. Nothing else gets through, so a map can't point the page at a remote
+ * URL or slip CSS into the thumbnail's style.
+ */
+export function isCoverImage(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_COVER_CHARS && COVER_DATA_URL.test(value);
+}
 
 /**
  * Checks parsed JSON is a Klavi map (format 1) and returns it, with the range
@@ -41,5 +55,14 @@ export function parseKlaviMap(json: unknown): KlaviMap {
   const map = { ...(json as unknown as KlaviMap), meters: meters as KlaviMap['meters'], parts, range: computeRange(parts) };
   if (audio) map.audio = audio;
   else delete map.audio;
+  // A tone is clamped field by field; one that isn't a tone at all is left out, and the map plays dry.
+  const tone = parseTone(json.tone);
+  if (tone) map.tone = tone;
+  else delete map.tone;
+  // A cover that isn't a usable image is left out rather than failing the whole map.
+  if (meta.cover !== undefined && !isCoverImage(meta.cover)) {
+    const { cover: _dropped, ...rest } = map.meta;
+    map.meta = rest;
+  }
   return map;
 }

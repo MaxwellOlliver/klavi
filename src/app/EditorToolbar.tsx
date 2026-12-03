@@ -1,15 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { Editor } from '../engine/editor/Editor';
 import { SNAP_CHOICES, type SnapDivision } from '../engine/editor/grid';
-import { updateEditorPrefs, type EditorMode, type HandChoice } from '../state/editorStore';
+import { updateEditorPrefs, type HandChoice } from '../state/editorStore';
 import { Choices } from './controls';
 import { formatTime, ToolButton } from './editorControls';
 import { useEditor } from './useEditor';
-
-const MODES: { value: EditorMode; label: string }[] = [
-  { value: 'record', label: 'Record' },
-  { value: 'place', label: 'Place' },
-];
 
 const HANDS: { value: HandChoice; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -43,10 +38,6 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
 
   return (
     <div className="ed-toolbar" role="toolbar" aria-label="Editor">
-      <div title={prefs.mode === 'record' ? 'Play along and your notes are recorded where you play them' : 'Click notes onto the grid'}>
-        <Choices label="Mode" options={MODES} value={prefs.mode} onChange={(mode) => updateEditorPrefs({ mode })} />
-      </div>
-
       <div className="ed-group">
         <ToolButton icon="start" label="Start marker to the beginning (Home)" onClick={() => editor?.toStart()} disabled={!editor} />
         <ToolButton
@@ -79,17 +70,15 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
 
       <div className="ed-group">
         <ToolButton icon="metronome" label={`Metronome ${prefs.metronome ? 'on' : 'off'} (M)`} onClick={() => updateEditorPrefs({ metronome: !prefs.metronome })} pressed={prefs.metronome} />
-        {prefs.mode === 'record' && (
-          <button
-            type="button"
-            className={`tool-word ${prefs.countIn ? 'tool-word-on' : ''}`}
-            aria-pressed={prefs.countIn}
-            title="Play one bar of clicks before recording starts"
-            onClick={() => updateEditorPrefs({ countIn: !prefs.countIn })}
-          >
-            Count-in
-          </button>
-        )}
+        <button
+          type="button"
+          className={`tool-word ${prefs.countIn ? 'tool-word-on' : ''}`}
+          aria-pressed={prefs.countIn}
+          title="Play one bar of clicks before recording starts"
+          onClick={() => updateEditorPrefs({ countIn: !prefs.countIn })}
+        >
+          Count-in
+        </button>
       </div>
 
       <label className="ed-select">
@@ -103,18 +92,16 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
         </select>
       </label>
 
-      {prefs.mode === 'place' && (
-        <label className="ed-select">
-          <span className="label-k">Length</span>
-          <select value={prefs.noteLength} onChange={(e) => updateEditorPrefs({ noteLength: Number(e.target.value) as SnapDivision })}>
-            {LENGTHS.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <label className="ed-select" title="Length of notes you add with a double-click">
+        <span className="label-k">Length</span>
+        <select value={prefs.noteLength} onChange={(e) => updateEditorPrefs({ noteLength: Number(e.target.value) as SnapDivision })}>
+          {LENGTHS.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
 
       <div className="ed-select" title="Which hand new notes go to. Auto: from middle C up to the right hand, below it to the left.">
         <span className="label-k">Hand</span>

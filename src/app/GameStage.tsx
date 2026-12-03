@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { soundInfo } from '../engine/audio/sounds';
 import { Game } from '../engine/Game';
 import type { KlaviMap } from '../engine/map/types';
+import type { AudioFile } from './download';
 import { libraryStore, selectedSong } from '../state/songLibrary';
 import { klaviStore } from '../state/store';
 import { KeyboardSetupCard } from './KeyboardSetup';
@@ -14,7 +15,7 @@ interface Props {
   game: Game | null;
   onGame: (game: Game | null) => void;
   /** Open a song in Studio's editor. */
-  onEdit: (map: KlaviMap) => void;
+  onEdit: (map: KlaviMap, audio: AudioFile | null) => void;
   /** Something covers the Play screen (settings): song select ignores keys meanwhile. */
   covered: boolean;
 }
@@ -87,13 +88,14 @@ export function GameStage({ game, onGame, onEdit, covered }: Props) {
 /** While the sound's samples load, or the song's recording is fitted to the chosen speed, before a run. */
 function LoadingNotice() {
   const settings = useKlavi((s) => s.settings);
+  const sound = useKlavi((s) => s.song?.sound ?? s.settings.sound);
   const progress = useKlavi((s) => s.audioProgress);
   const preparingSong = useKlavi((s) => s.preparingSong);
   const fraction = !preparingSong && progress?.total ? progress.loaded / progress.total : null;
 
   return (
     <div className="menu-overlay menu-overlay-quiet" role="status">
-      <div className="kicker">{preparingSong ? 'Preparing the song' : `Loading ${soundInfo(settings.sound).name.toLowerCase()}`}</div>
+      <div className="kicker">{preparingSong ? 'Preparing the song' : `Loading ${soundInfo(sound).name.toLowerCase()}`}</div>
       <div className="loading-bar">
         <i style={{ width: fraction === null ? '12%' : `${Math.round(fraction * 100)}%` }} className={fraction === null ? 'loading-indeterminate' : ''} />
       </div>

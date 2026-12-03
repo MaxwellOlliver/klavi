@@ -1,7 +1,8 @@
 import type { KeyboardProfile, KlaviStore, Results, Settings } from '../state/store';
 import { AccompanimentScheduler, type TimedNote } from './audio/AccompanimentScheduler';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from './audio/AudioEngine';
-import { soundInfo } from './audio/sounds';
+import { withAutoPedal } from './audio/autoPedal';
+import { soundInfo, type SoundId } from './audio/sounds';
 import { switchSound } from './audio/switchSound';
 import { TransportClock } from './clock/TransportClock';
 import { AudioSource, Stretcher, type DecodedAudio } from './editor/AudioSource';
@@ -9,7 +10,9 @@ import { AudioTrackPlayer } from './editor/AudioTrackPlayer';
 import { KeyboardInput } from './input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from './input/midiInput';
 import type { InputEvent } from './input/types';
-import { gradeFor, Judge, type Judgment, type JudgeStats } from './judge/Judge';
+import { AutoPlayer } from './judge/AutoPlayer';
+import { gradeFor, Judge, type JudgeEvent, type Judgment, type JudgeStats } from './judge/Judge';
+import { FULL_HEALTH, healthAfter, isFailed, MODE_NAMES, waitsAtChords, type PlayMode } from './judge/modes';
 import { compileMap, type CompiledChart, type PlayNote } from './map/compile';
 import { mapFingerprint } from './map/fingerprint';
 import { previewStartMs } from './map/songStats';
@@ -34,7 +37,6 @@ const toTimedNote = (n: PlayNote): TimedNote => ({
 });
 
 const HAND_LABELS = { both: 'Both hands', R: 'Right hand', L: 'Left hand' } as const;
-
 /** The score so far and where the song is, read once when the pause menu opens. */
 export interface RunSnapshot {
   points: number;
@@ -43,6 +45,9 @@ export interface RunSnapshot {
   /** Song ms, from 0. */
   positionMs: number;
   durationMs: number;
+  mode: PlayMode;
+  /** Survival health 0…1, or null in the other modes. */
+  health: number | null;
 }
 
 /**
@@ -57,7 +62,12 @@ export class Game {
   private judge: Judge | null = null;
   private clock: TransportClock | null = null;
   private scheduler: AccompanimentScheduler | null = null;
-  private usedWaitMode = false;
+  /** The mode of the current run, fixed when it starts (settings.mode can change while song select is up). */
+  private runMode: PlayMode = 'normal';
+  /** Survival health, 0…1. */
+  private health = FULL_HEALTH;
+  /** Plays the player's part in auto mode; null otherwise. */
+  private autoPlayer: AutoPlayer | null = null;
   private destroyed = false;
   private rangeSetup: RangeSetup | null = null;
   /** What the keyboard in use sends right now, or null if unknown. */
@@ -88,6 +98,7 @@ export class Game {
     statsVersion: 0,
     getStats: (): JudgeStats | null => this.judge?.stats ?? null,
     waiting: false,
+    health: Number.NaN,
   };
 
   static async create(host: HTMLElement, store: KlaviStore): Promise<Game> {
@@ -137,31 +148,46 @@ export class Game {
     this.stopPlayback();
     this.map = map;
     this.setSongAudio(map.audio && audio?.fileName === map.audio.fileName ? audio : null);
+    void this.renderer.setCover(map.meta.cover ?? null); // behind the notes; song select covers it until a run
+    this.syncTone();
+    this.syncSound();
     this.prepareChart();
     this.publishSong();
     this.store.setState({ status: 'ready', results: null, error: null });
     this.maybeOfferRangeSetup();
   }
 
-  /** Creates and unlocks audio, then loads the chosen sound. Call from a click or key press. */
+  /**
+   * Creates and unlocks audio, then loads the song's sound (the map's own, or
+   * the player's). Call from a click or key press.
+   */
   async enableAudio(): Promise<AudioEngine | null> {
     const audio = (this.audio ??= sharedAudioEngine());
-    const { liveSound, sound } = this.store.getState().settings;
-    audio.liveSound = liveSound;
+    const sound = this.wantedSound();
+    audio.liveSound = this.store.getState().settings.liveSound;
     audio.setSound(sound);
     await audio.resume();
-    if (!audio.isLoaded) {
+    if (audio.playingSound !== sound) {
       const previous = this.store.getState().status;
       this.store.setState({ status: 'loading-audio', audioProgress: { loaded: 0, total: 0 } });
       try {
         await audio.load((p) => this.store.setState({ audioProgress: { loaded: p.loaded, total: p.total } }));
       } catch (err) {
-        this.fail(`Could not load the ${soundInfo(sound).name.toLowerCase()} samples (${err instanceof Error ? err.message : String(err)}). Check your connection and try again.`);
-        return null;
+        const reason = err instanceof Error ? err.message : String(err);
+        if (!audio.isLoaded) {
+          this.fail(`Could not load the ${soundInfo(sound).name.toLowerCase()} samples (${reason}). Check your connection and try again.`);
+          return null;
+        }
+        // The song's own sound didn't load, but another one did: play on with that.
+        this.store.setState({ soundError: `Couldn't load ${soundInfo(sound).name} (${reason}), so this song plays on the previous sound.` });
       }
       this.store.setState({ status: previous === 'loading-audio' ? 'ready' : previous, audioProgress: null, audioReady: true });
+    } else if (!this.store.getState().audioReady) {
+      this.store.setState({ audioReady: true });
     }
-    return this.destroyed ? null : audio;
+    if (this.destroyed) return null;
+    this.syncTone();
+    return audio;
   }
 
   async start(): Promise<void> {
@@ -172,15 +198,20 @@ export class Game {
     if (!(await this.songAudioReady())) return;
 
     const settings = this.store.getState().settings;
+    this.runMode = settings.mode;
+    this.health = FULL_HEALTH;
     this.prepareChart();
     const chart = this.chart!;
+    const auto = this.runMode === 'auto';
 
     const clock = new TransportClock(audio.ctx);
     clock.seek(-Math.max(MIN_LEAD_IN_MS, settings.scrollMs));
     clock.setRate(settings.rate);
     this.clock = clock;
-    this.scheduler = new AccompanimentScheduler(clock, chart.accompaniment.map(toTimedNote), audio.accompaniment);
-    this.usedWaitMode = settings.waitMode;
+    this.syncTone(); // at this run's speed, for tempo-synced delays
+    // In auto play the game plays the player's part too.
+    this.scheduler = new AccompanimentScheduler(clock, (auto ? chart.notes : chart.accompaniment).map(toTimedNote), audio.accompaniment);
+    this.autoPlayer = auto ? new AutoPlayer(chart.player) : null;
     this.track ??= new AudioTrackPlayer(audio.ctx);
 
     this.syncBarrier();
@@ -201,23 +232,30 @@ export class Game {
     const map = this.map;
     if (!map || this.clock || this.rangeSetup) return;
     const audio = (this.audio ??= sharedAudioEngine());
-    const { liveSound, sound } = this.store.getState().settings;
-    audio.liveSound = liveSound;
-    audio.setSound(sound);
+    audio.liveSound = this.store.getState().settings.liveSound;
+    audio.setSound(this.wantedSound());
     try {
       await audio.resume();
-      if (!audio.isLoaded) await audio.load();
+      await audio.load(); // the song's sound, if it brings its own
     } catch {
-      return; // no preview; Start reports the problem if it persists
+      if (!audio.isLoaded) return; // no preview; Start reports the problem if it persists
     }
     const chart = this.chart;
     if (this.destroyed || this.map !== map || !chart || this.clock || this.rangeSetup) return;
     this.stopPreview(); // a newer preview may have started while this one waited
+    this.syncTone();
     const clock = new TransportClock(audio.ctx);
     clock.seek(previewStartMs(chart));
-    const scheduler = new AccompanimentScheduler(clock, chart.notes.map(toTimedNote), audio.accompaniment);
+    // Maps don't keep the pedal, so the preview rings notes as if it were down.
+    const scheduler = new AccompanimentScheduler(clock, withAutoPedal(chart.notes.map(toTimedNote)), audio.accompaniment);
     clock.play();
     scheduler.start();
+    // The song's recording plays along when the game has it (a map sent from Studio).
+    if (this.songAudio && map.audio) {
+      const track = (this.track ??= new AudioTrackPlayer(audio.ctx));
+      track.setGain(map.audio.gain);
+      track.schedule(clock, map.audio.clips, this.songAudio);
+    }
     this.preview = { clock, scheduler };
     this.store.setState({ previewing: true });
   }
@@ -227,6 +265,7 @@ export class Game {
     this.preview.scheduler.dispose();
     this.preview = null;
     this.audio?.accompaniment.stop();
+    this.track?.stop();
     this.store.setState({ previewing: false });
   }
 
@@ -242,7 +281,15 @@ export class Game {
     const { judge, clock, chart } = this;
     if (!judge || !clock || !chart) return null;
     const stats = judge.stats;
-    return { points: stats.points, accuracy: stats.accuracy, combo: stats.combo, positionMs: Math.max(0, clock.nowMs()), durationMs: chart.durationMs };
+    return {
+      points: stats.points,
+      accuracy: stats.accuracy,
+      combo: stats.combo,
+      positionMs: Math.max(0, clock.nowMs()),
+      durationMs: chart.durationMs,
+      mode: this.runMode,
+      health: this.runMode === 'survival' ? this.health : null,
+    };
   }
 
   pause(): void {
@@ -343,6 +390,7 @@ export class Game {
     this.renderer.destroy();
     // The audio engine is shared with the editor (see sharedAudioEngine): silence it, don't close it.
     this.audio?.allNotesOff();
+    (this.audio ?? existingAudioEngine())?.setTone(undefined, 120); // whatever opens next sets its own
     this.audio = null;
   }
 
@@ -362,13 +410,14 @@ export class Game {
 
     if (clock && judge && chart && status === 'playing') {
       const now = clock.nowMs();
-      for (const event of judge.update(now)) this.renderer.flashJudgment(event);
+      this.autoPlayer?.update(now, this.pressed, this.autoPress);
+      for (const event of judge.update(now)) this.onJudged(event);
       this.track?.check(); // keeps the recording on the transport if the audio clock stalls
       this.syncBarrier();
       if (now > chart.durationMs + OUTRO_MS || (judge.finished && now > chart.durationMs)) this.finish();
     }
 
-    const waiting = settings.waitMode && !!clock?.isWaiting;
+    const waiting = !!clock?.isWaiting && waitsAtChords(this.runMode);
     if (waiting && judge) judge.pendingChordNotes(this.hint);
     else this.hint.clear();
 
@@ -377,8 +426,23 @@ export class Game {
     frame.scrollMs = settings.scrollMs;
     frame.statsVersion = judge?.version ?? -1;
     frame.waiting = waiting;
+    frame.health = clock && this.runMode === 'survival' ? this.health : Number.NaN;
     this.renderer.render(frame);
   };
+
+  /** Auto play: Klavi plays the note right on time. */
+  private readonly autoPress = (n: PlayNote): void => {
+    const event = this.judge?.press(n.note, n.timeMs);
+    if (event) this.onJudged(event);
+  };
+
+  /** Every judgment goes through here: the label on the key, and survival health. */
+  private onJudged(event: JudgeEvent): void {
+    this.renderer.flashJudgment(event);
+    if (this.runMode !== 'survival') return;
+    this.health = healthAfter(this.health, event.judgment);
+    if (isFailed(this.health)) this.finish(true);
+  }
 
   private readonly handleInput = (event: InputEvent): void => {
     // Whoever loaded the sound (Start, the sound picker, the editor), the player hears their keys.
@@ -427,13 +491,13 @@ export class Game {
   }
 
   /**
-   * In wait mode, notes the keyboard can't play aren't waited for and are
-   * skipped rather than missed. Outside wait mode they still count as misses
-   * (scoring rules unchanged).
+   * In practice (wait mode), notes the keyboard can't play aren't waited for
+   * and are skipped rather than missed. In the other modes they still count as
+   * misses (scoring rules unchanged).
    */
   private syncPlayable(): void {
     if (!this.judge) return;
-    this.judge.setPlayableRange(this.store.getState().settings.waitMode ? this.keyboardRange : null);
+    this.judge.setPlayableRange(waitsAtChords(this.runMode) ? this.keyboardRange : null);
     this.syncBarrier();
   }
 
@@ -461,11 +525,12 @@ export class Game {
   private judgePress(note: number, perfMs: number): void {
     const { clock, judge } = this;
     const { status, settings } = this.store.getState();
-    if (status !== 'playing' || !clock || !judge) return;
+    // In auto play the player's keys still sound, but Klavi does the playing.
+    if (status !== 'playing' || !clock || !judge || this.autoPlayer) return;
     const songMs = clock.fromPerfTime(perfMs) - settings.inputOffsetMs;
-    const event = judge.press(note, songMs, { waitMode: settings.waitMode });
+    const event = judge.press(note, songMs, { waitMode: waitsAtChords(this.runMode) });
     if (!event) return;
-    this.renderer.flashJudgment(event);
+    this.onJudged(event);
     this.syncBarrier();
   }
 
@@ -473,7 +538,7 @@ export class Game {
   private syncBarrier(): void {
     const { clock, judge } = this;
     if (!clock || !judge) return;
-    const target = this.store.getState().settings.waitMode ? judge.nextPendingChordStart() : Number.POSITIVE_INFINITY;
+    const target = waitsAtChords(this.runMode) ? judge.nextPendingChordStart() : Number.POSITIVE_INFINITY;
     if (target === clock.barrier) return;
     clock.moveBarrier(target);
     this.scheduler?.pump(); // don't wait up to a scheduler tick to play the notes that were held back
@@ -481,35 +546,40 @@ export class Game {
   }
 
   private applySettings(next: Settings, prev: Settings): void {
-    if (this.clock && (next.rate !== prev.rate || next.waitMode !== prev.waitMode)) this.publishHud();
+    if (this.clock && next.rate !== prev.rate) this.publishHud();
     if (next.rate !== prev.rate) {
       this.prepareSongAudio();
       if (this.clock) {
         this.clock.setRate(next.rate);
+        this.syncTone();
         this.scheduler?.resync();
         this.scheduler?.pump();
         this.scheduleTrack();
       }
     }
-    if (next.waitMode !== prev.waitMode) {
-      if (next.waitMode && this.clock) this.usedWaitMode = true;
-      this.syncPlayable();
-    }
     if (next.liveSound !== prev.liveSound && this.audio) this.audio.liveSound = next.liveSound;
-    if (next.sound !== prev.sound) switchSound(this.audio ?? sharedAudioEngine(), this.store, next.sound);
+    if (next.sound !== prev.sound) {
+      // A song with its own sound keeps it; the player's choice is for the others.
+      const audio = this.audio ?? sharedAudioEngine();
+      const wanted = this.wantedSound();
+      if (audio.sound !== wanted) switchSound(audio, this.store, wanted);
+    }
     if (next.hands !== prev.hands && this.map && !this.clock) {
       this.prepareChart();
       this.publishSong();
     }
   }
 
-  private finish(): void {
+  /** The run is over: the song ended, or (`failed`) survival health ran out. */
+  private finish(failed = false): void {
     const { judge, clock } = this;
-    if (!judge || !clock) return;
+    if (!judge || !clock || this.store.getState().status === 'finished') return;
     clock.pause();
     this.scheduler?.dispose();
     this.scheduler = null;
     this.track?.stop(FINISH_FADE_S);
+    if (failed) this.audio?.accompaniment.stop(); // the song stops where the run failed
+    this.autoPlayer?.releaseAll(this.pressed);
 
     const stats = judge.stats;
     const settings = this.store.getState().settings;
@@ -524,17 +594,19 @@ export class Game {
       skipped: stats.skipped,
       rate: settings.rate,
       hands: settings.hands,
-      practice: this.usedWaitMode,
+      mode: this.runMode,
+      practice: waitsAtChords(this.runMode),
+      failed,
     };
     this.store.setState({ status: 'finished', results });
   }
 
-  /** The song line in the corner of the playfield: title, composer, hands and speed. */
+  /** The song line in the corner of the playfield: title, composer, mode, hands and speed. */
   private publishHud(): void {
     const { map } = this;
     if (!map) return;
-    const { hands, rate, waitMode } = this.store.getState().settings;
-    const mods = [HAND_LABELS[hands], `${Math.round(rate * 100)}%`, ...(waitMode ? ['Wait mode'] : [])].join('  ·  ');
+    const { hands, rate } = this.store.getState().settings;
+    const mods = [MODE_NAMES[this.runMode],HAND_LABELS[hands], `${Math.round(rate * 100)}%`].join('  ·  ');
     this.renderer.setSongHud({ title: map.meta.title, composer: map.meta.composer, mods });
   }
 
@@ -542,9 +614,42 @@ export class Game {
     this.stopPreview();
     this.scheduler?.dispose();
     this.scheduler = null;
+    this.autoPlayer?.releaseAll(this.pressed);
+    this.autoPlayer = null;
     this.track?.stop();
+    const wasRunning = this.clock !== null;
     this.clock = null;
     this.audio?.accompaniment.stop();
+    if (wasRunning) this.syncTone(); // back to the song's own tempo
+  }
+
+  /** The sound the loaded song plays on: the map's own instrument, else the player's. */
+  private wantedSound(): SoundId {
+    return this.map?.tone?.sound ?? this.store.getState().settings.sound;
+  }
+
+  /**
+   * Start loading the song's sound when it brings its own (or no longer does),
+   * quietly: the previous sound plays until it's ready. Before any click there
+   * is no audio engine yet, and enableAudio() loads the right one.
+   */
+  private syncSound(): void {
+    const audio = this.audio ?? existingAudioEngine();
+    const wanted = this.wantedSound();
+    if (audio && audio.sound !== wanted) switchSound(audio, this.store, wanted, false);
+  }
+
+  /**
+   * Play the instrument through the map's tone (its effects), at the tempo
+   * the song is heard at: the run's speed during a run, 100% otherwise (the
+   * preview, and your own notes in song select).
+   */
+  private syncTone(): void {
+    const audio = this.audio ?? existingAudioEngine();
+    if (!audio) return;
+    const map = this.map;
+    const rate = this.clock ? this.store.getState().settings.rate : 1;
+    audio.setTone(map?.tone, (map?.tempo[0]?.bpm ?? 120) * rate);
   }
 
   private prepareChart(): void {
@@ -570,6 +675,7 @@ export class Game {
         playerRange: chart.playerRange,
         playerNotes: chart.player.length,
         audio: !map.audio ? 'none' : this.songAudio ? 'ready' : 'missing',
+        sound: map.tone?.sound ?? null,
       },
     });
   }
@@ -593,11 +699,15 @@ export class Game {
     return (this.map?.audio?.clips ?? []).map((c) => c.rate * rate);
   }
 
-  /** Start rendering the copies of the recording this speed needs (pitch kept), and free the others. */
+  /**
+   * Start rendering the copies of the recording this speed needs (pitch kept),
+   * plus the ones the song select preview plays at 100%, and free the others.
+   */
   private prepareSongAudio(): void {
     const source = this.songAudio;
     if (!source) return;
-    const speeds = this.songSpeeds();
+    const previewSpeeds = (this.map?.audio?.clips ?? []).map((c) => c.rate);
+    const speeds = [...this.songSpeeds(), ...previewSpeeds];
     for (const speed of speeds) source.bufferFor(speed);
     source.retain(speeds);
   }

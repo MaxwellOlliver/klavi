@@ -1,6 +1,7 @@
 import type { AudioStatus, EditorPrefs, EditorStore, TransportState } from '../../state/editorStore';
 import type { KlaviStore } from '../../state/store';
 import { AccompanimentScheduler, type TimedNote } from '../audio/AccompanimentScheduler';
+import { withAutoPedal } from '../audio/autoPedal';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from '../audio/AudioEngine';
 import { switchSound } from '../audio/switchSound';
 import { TransportClock } from '../clock/TransportClock';
@@ -8,7 +9,10 @@ import { isTyping, KeyboardInput } from '../input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from '../input/midiInput';
 import type { InputEvent } from '../input/types';
 import { importMidi } from '../map/importMidi';
+import { PACKAGE_FILE, unpackKlavi } from '../map/klaviPackage';
 import { TempoMap } from '../map/tempo';
+import type { SoundId } from '../audio/sounds';
+import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
 import type { Hand, KlaviMap, MeterPoint, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
@@ -16,6 +20,7 @@ import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './Au
 import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
+  bpmOf,
   clipAt,
   clipById,
   deleteClip,
@@ -36,17 +41,18 @@ import {
   setAudioMix,
   setAudioSource,
   setClipIn,
+  setCover,
   setClipOut,
   setClipRate,
   setMeta,
   setMeter,
   setNotesPart,
   setTempo,
+  setTone,
   splitClip,
   stretchClip,
   trimClipEnd,
   trimClipStart,
-  updateNotes,
   type AudioTrack,
   type EditorDoc,
   type EditorNote,
@@ -63,7 +69,6 @@ type Gesture =
   | { kind: 'audition'; note: number }
   | { kind: 'move'; base: EditorDoc; anchor: EditorNote; ids: Set<number>; startX: number; startY: number; moved: boolean; dNote: number; collapseOnClick: boolean }
   | { kind: 'resize'; base: EditorDoc; anchor: EditorNote; ids: Set<number>; startX: number }
-  | { kind: 'draw'; added: EditorDoc; id: number; startTick: number; startX: number }
   | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
   | { kind: 'clip-move'; base: EditorDoc; id: number; startX: number; origStartMs: number }
   | { kind: 'clip-trim'; base: EditorDoc; id: number; edge: 'start' | 'end' }
@@ -84,6 +89,8 @@ const MIDI_FILE = /\.(mid|midi)$/i;
 const MAP_FILE = /\.json$/i;
 /** Velocity of notes placed with the mouse. */
 const PLACED_VELOCITY = 90;
+/** Played by tryTone(): a rising arpeggio, so delay and reverb tails are easy to hear. */
+const TRY_PHRASE = [48, 55, 60, 64, 67, 72, 76];
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const trackGain = (track: AudioTrack) => (track.muted ? 0 : track.gain);
 
@@ -118,6 +125,10 @@ export class Editor {
   private clipboard: NewNote[] = [];
 
   private audio: AudioEngine | null = null;
+  /** The tone and tempo last handed to the audio engine, so a drag doesn't resend it every frame. */
+  private toneSent: { tone: MapTone | undefined; bpm: number } | null = null;
+  /** Play a chord once the next sound switch is ready (an instrument was picked, not a map opened). */
+  private auditionSound = false;
   private clock: TransportClock | null = null;
   private starting = false;
   private scheduler: AccompanimentScheduler | null = null;
@@ -132,7 +143,6 @@ export class Editor {
 
   private gesture: Gesture | null = null;
   private hoverNote: number | null = null;
-  private ghost: ViewState['ghost'] = null;
   private readonly pressed = new Set<number>();
   private readonly tapper = new TapTempo();
   private readonly midi: MidiInput;
@@ -167,10 +177,8 @@ export class Editor {
       transport: 'stopped',
       pressed: this.pressed,
       hoverNote: null,
-      ghost: null,
       marquee: null,
       source: null,
-      mode: this.prefs.mode,
     };
 
     this.view = new EditorView(host, () => this.requestDraw());
@@ -183,6 +191,7 @@ export class Editor {
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('contextmenu', this.onContextMenu);
+    canvas.addEventListener('dblclick', this.onDoubleClick);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('visibilitychange', this.onVisibility);
@@ -196,7 +205,9 @@ export class Editor {
       if (s.prefs !== prev.prefs) this.applyPrefs(s.prefs, prev.prefs);
     });
     const unsubscribeSound = klavi.subscribe((s, prev) => {
-      if (s.settings.sound !== prev.settings.sound) switchSound(sharedAudioEngine(), klavi, s.settings.sound);
+      if (s.settings.sound === prev.settings.sound) return;
+      this.auditionSound = true; // the player picked a new sound: play a chord once it's ready
+      this.syncSound(); // (a map with its own sound keeps it)
     });
     this.unsubscribe = () => {
       unsubscribePrefs();
@@ -238,20 +249,33 @@ export class Editor {
     return source ? { blob: source.blob, name: source.fileName } : null;
   }
 
-  /** Opens a .mid, a Klavi map (.json) or an audio file. Maps replace the current song. */
+  /** Opens a .klavi package (map and song), a .mid, a Klavi map (.json) or an audio file. Maps replace the current song. */
   async openFile(file: File): Promise<void> {
     try {
-      if (MIDI_FILE.test(file.name)) this.loadMap(importMidi(await file.arrayBuffer(), file.name));
-      else if (MAP_FILE.test(file.name)) this.loadMap(parseKlaviMap(JSON.parse(await file.text())));
+      if (PACKAGE_FILE.test(file.name)) {
+        const { map, audio } = unpackKlavi(new Uint8Array(await file.arrayBuffer()));
+        this.loadMap(this.keepingLook(map));
+        if (audio) await this.loadAudio(new Blob([audio.bytes as BlobPart]), audio.name);
+      } else if (MIDI_FILE.test(file.name)) this.loadMap(this.keepingLook(importMidi(await file.arrayBuffer(), file.name)));
+      else if (MAP_FILE.test(file.name)) this.loadMap(this.keepingLook(parseKlaviMap(JSON.parse(await file.text()))));
       else if (file.type.startsWith('audio/') || AUDIO_FILE.test(file.name)) await this.loadAudio(file, file.name);
-      else throw new Error('Klavi opens .mid, .json maps and audio files (MP3, OGG, WAV…).');
+      else throw new Error('Klavi opens .klavi packages, .mid files, .json maps and audio files (MP3, OGG, WAV…).');
     } catch (err) {
       this.store.setState({ error: `Couldn't open ${file.name}: ${err instanceof Error ? err.message : String(err)}` });
     }
   }
 
+  /** A file opened over this map keeps the map's cover and tone unless it brings its own (a .mid never has either). */
+  private keepingLook(map: KlaviMap): KlaviMap {
+    const { meta, tone } = this.history.present;
+    let kept = map;
+    if (meta.cover && !kept.meta.cover) kept = { ...kept, meta: { ...kept.meta, cover: meta.cover } };
+    if (tone && !kept.tone) kept = { ...kept, tone };
+    return kept;
+  }
+
   static isMapFile(file: File): boolean {
-    return MIDI_FILE.test(file.name) || MAP_FILE.test(file.name);
+    return PACKAGE_FILE.test(file.name) || MIDI_FILE.test(file.name) || MAP_FILE.test(file.name);
   }
 
   /**
@@ -399,7 +423,6 @@ export class Editor {
       return;
     }
     if (this.clock) this.stop();
-    if (this.prefs.mode !== 'record') this.setPrefs({ mode: 'record' });
     const fromMs = this.startMs;
     const countInMs = this.prefs.countIn ? this.barLengthBefore(fromMs) : 0;
     this.recording = { fromMs, take: [], open: new Map() };
@@ -532,6 +555,39 @@ export class Editor {
     this.commit(setMeta(this.history.present, patch), 'meta');
   }
 
+  /** Set the map's cover image (a data URL that passes isCoverImage), or remove it with null. One undo step. */
+  setCover(cover: string | null): void {
+    const doc = this.history.present;
+    const next = setCover(doc, cover);
+    if (next !== doc) this.commit(next);
+  }
+
+  /**
+   * Set the map's effects. Knob turns pass a `coalesce` key (one per knob),
+   * so a whole turn is one undo step; presets and switches are a step each.
+   */
+  setTone(tone: MapTone, coalesce?: string): void {
+    this.commit(setTone(this.history.present, tone), coalesce);
+  }
+
+  /**
+   * Set the map's instrument, saved in its tone; null plays it on the
+   * player's own sound. One undo step. The new sound loads (the old one plays
+   * meanwhile) and plays a chord when it's ready. Call from the click.
+   */
+  setInstrument(sound: SoundId | null): void {
+    const doc = this.history.present;
+    if ((doc.tone?.sound ?? null) === sound) return;
+    this.auditionSound = true;
+    this.commit(setTone(doc, withSound(doc.tone ?? DEFAULT_TONE, sound)));
+  }
+
+  /** Play a short phrase through the tone, to hear it without a keyboard. Call from a click. */
+  async tryTone(): Promise<void> {
+    const audio = this.audio ?? (await this.enableAudio());
+    audio?.audition(TRY_PHRASE, 84, 1.1, 0.13);
+  }
+
   selectClip(id: number | null): void {
     this.selectedClipId = id;
     if (id !== null) this.selected = new Set();
@@ -588,6 +644,7 @@ export class Editor {
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     canvas.removeEventListener('wheel', this.onWheel);
     canvas.removeEventListener('contextmenu', this.onContextMenu);
+    canvas.removeEventListener('dblclick', this.onDoubleClick);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -599,6 +656,7 @@ export class Editor {
     this.click?.dispose();
     this.trackPlayer?.dispose();
     this.audio?.allNotesOff(); // the engine itself is shared with the game
+    (this.audio ?? existingAudioEngine())?.setTone(undefined, 120); // whatever opens next sets its own
   }
 
   // ── Audio and MIDI ─────────────────────────────────────────────────
@@ -606,11 +664,10 @@ export class Editor {
   /** Unlock audio and load the chosen sound. Call from a click or key press. */
   async enableAudio(): Promise<AudioEngine | null> {
     const audio = sharedAudioEngine();
-    const { liveSound, sound } = this.klavi.getState().settings;
-    audio.liveSound = liveSound;
-    audio.setSound(sound);
+    audio.liveSound = this.klavi.getState().settings.liveSound;
     await audio.resume();
     if (!audio.isLoaded) {
+      audio.setSound(this.wantedSound());
       this.store.setState({ piano: { loading: true, loaded: 0, total: 0 } });
       try {
         await audio.load((p) => this.store.setState({ piano: { loading: true, loaded: p.loaded, total: p.total } }));
@@ -623,7 +680,11 @@ export class Editor {
     }
     this.klavi.setState({ audioReady: true });
     this.audio = audio;
-    return this.destroyed ? null : audio;
+    if (this.destroyed) return null;
+    this.syncSound(); // the game may have left another song's sound loaded
+    this.toneSent = null;
+    this.syncTone();
+    return audio;
   }
 
   private async connectMidi(): Promise<void> {
@@ -768,7 +829,6 @@ export class Editor {
       this.pointerDownNotes(e, x, y, doc);
     }
     if (this.gesture) this.view.canvas.setPointerCapture(e.pointerId);
-    this.ghost = null;
     this.requestDraw();
   };
 
@@ -787,7 +847,6 @@ export class Editor {
   }
 
   private pointerDownNotes(e: PointerEvent, x: number, y: number, doc: EditorDoc): void {
-    const vp = this.view.vp;
     const hit = this.view.hitNote(x, y, doc, this.tempo);
     this.selectedClipId = null;
 
@@ -812,24 +871,33 @@ export class Editor {
       return;
     }
 
-    if (this.prefs.mode === 'place' && !e.shiftKey) {
-      // Place a note; dragging right sets its length.
-      const note = vp.noteAt(y);
-      const tick = Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey));
-      this.history.begin();
-      const { doc: added, ids } = addNotes(doc, [
-        { tick, note, durationTicks: this.noteLengthTicks(), velocity: PLACED_VELOCITY, partId: this.partForNote(note) },
-      ]);
-      this.history.preview(added);
-      this.selected = new Set(ids);
-      this.gesture = { kind: 'draw', added, id: ids[0]!, startTick: tick, startX: x };
-      this.audition(note);
-    } else {
-      if (!e.shiftKey) this.selected = new Set();
-      this.gesture = { kind: 'marquee', x0: x, y0: y, x1: x, y1: y, base: new Set(this.selected) };
-    }
+    // Empty grid: a click clears the selection, a drag selects a box (Shift adds to it). A double-click adds a note (onDoubleClick).
+    if (!e.shiftKey) this.selected = new Set();
+    this.gesture = { kind: 'marquee', x0: x, y0: y, x1: x, y1: y, base: new Set(this.selected) };
     this.changed(false);
   }
+
+  /**
+   * Double-clicking empty grid adds a note in that lane, like Reaper's MIDI
+   * editor: at the grid line before the pointer (anywhere with Alt), as long
+   * as the Length setting, in the hand the Hand setting gives. Drag it to move
+   * it or change its lane, drag its end to resize it.
+   */
+  private readonly onDoubleClick = (e: MouseEvent): void => {
+    if (e.button !== 0 || this.gesture) return;
+    const { x, y } = this.local(e);
+    const vp = this.view.vp;
+    const doc = this.history.present;
+    if (vp.region(x, y) !== 'notes' || this.view.hitNote(x, y, doc, this.tempo)) return;
+    const note = vp.noteAt(y);
+    const tick = Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey));
+    const { doc: added, ids } = addNotes(doc, [
+      { tick, note, durationTicks: this.noteLengthTicks(), velocity: PLACED_VELOCITY, partId: this.partForNote(note) },
+    ]);
+    this.selected = new Set(ids);
+    this.commit(added);
+    this.audition(note);
+  };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
     const { x, y } = this.local(e);
@@ -867,13 +935,7 @@ export class Editor {
       case 'resize': {
         const end = g.anchor.tick + g.anchor.durationTicks;
         const newEnd = this.snapTick(end + this.tickAt(x) - this.tickAt(g.startX), 'round', e.altKey);
-        this.history.preview(resizeNotes(g.base, g.ids, newEnd - end, this.minNoteTicks()));
-        break;
-      }
-      case 'draw': {
-        if (Math.abs(x - g.startX) < 4) return;
-        const end = Math.max(g.startTick + this.minNoteTicks(), this.snapTick(this.tickAt(x), 'ceil', e.altKey));
-        this.history.preview(updateNotes(g.added, new Set([g.id]), () => ({ durationTicks: end - g.startTick })));
+        this.history.preview(resizeNotes(g.base, g.ids, newEnd - end, this.minNoteTicks(e.altKey)));
         break;
       }
       case 'marquee': {
@@ -931,7 +993,6 @@ export class Editor {
   private readonly onPointerLeave = (): void => {
     if (this.gesture) return;
     this.hoverNote = null;
-    this.ghost = null;
     this.requestDraw();
   };
 
@@ -966,15 +1027,10 @@ export class Editor {
     const region = vp.region(x, y);
     let cursor = 'default';
     let hoverNote: number | null = null;
-    let ghost: ViewState['ghost'] = null;
     if (region === 'notes') {
       hoverNote = vp.noteAt(y);
       const hit = this.view.hitNote(x, y, doc, this.tempo);
       if (hit) cursor = hit.edge === 'end' ? 'ew-resize' : 'grab';
-      else if (this.prefs.mode === 'place' && !e.shiftKey) {
-        cursor = 'crosshair';
-        ghost = { tick: Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey)), note: hoverNote, durationTicks: this.noteLengthTicks() };
-      }
     } else if (region === 'audio') {
       const hit = this.view.hitClip(x, y, doc);
       if (hit) cursor = hit.edge === 'body' ? 'grab' : e.altKey ? 'col-resize' : 'ew-resize';
@@ -982,11 +1038,8 @@ export class Editor {
       cursor = 'pointer';
     }
     this.view.canvas.style.cursor = cursor;
-    const g = this.ghost;
-    const ghostChanged = g?.tick !== ghost?.tick || g?.note !== ghost?.note || g?.durationTicks !== ghost?.durationTicks;
-    if (hoverNote !== this.hoverNote || ghostChanged) {
+    if (hoverNote !== this.hoverNote) {
       this.hoverNote = hoverNote;
-      this.ghost = ghost;
       this.requestDraw();
     }
   }
@@ -998,6 +1051,12 @@ export class Editor {
     if (isTyping(e.target)) return;
     const mod = e.ctrlKey || e.metaKey;
     const handled = (() => {
+      // [ and ] move the selected notes to the left or right hand. Matched by the character typed,
+      // not the key's position, since [ and ] sit on different keys in other layouts (ABNT2…).
+      if ((e.key === '[' || e.key === ']') && !mod && this.selected.size > 0) {
+        this.setSelectionHand(e.key === '[' ? 'L' : 'R');
+        return true;
+      }
       switch (e.code) {
         case 'Space':
           if (e.repeat) return true;
@@ -1109,8 +1168,6 @@ export class Editor {
     if (this.metronome) this.metronome.enabled = next.metronome;
     if (this.click) this.click.volume = next.metronomeVolume;
     if (next.hearNotes !== prev.hearNotes) this.scheduler?.replaceNotes(this.timedNotes());
-    if (next.mode !== prev.mode && this.recording) this.stop();
-    this.ghost = null;
     this.requestDraw();
   }
 
@@ -1164,9 +1221,39 @@ export class Editor {
       if (this.selectedClipId !== null && !clipById(doc, this.selectedClipId)) this.selectedClipId = null;
       this.syncPlayback(doc);
     }
+    this.syncTone();
+    this.syncSound();
     this.publish();
     this.emitPosition();
     this.requestDraw();
+  }
+
+  /** The sound the map plays on: its own instrument, else the player's. */
+  private wantedSound(): SoundId {
+    return this.history.present.tone?.sound ?? this.klavi.getState().settings.sound;
+  }
+
+  /**
+   * Switch the audio engine to the map's sound when it changed (opening a
+   * map, picking an instrument, undo). The previous sound plays until the new
+   * one is ready; only a picked instrument plays a chord when it is.
+   */
+  private syncSound(): void {
+    const audition = this.auditionSound;
+    this.auditionSound = false;
+    const audio = this.audio ?? existingAudioEngine();
+    const wanted = this.wantedSound();
+    if (audio && audio.sound !== wanted) switchSound(audio, this.klavi, wanted, audition);
+  }
+
+  /** Hand the map's tone to the audio engine when it or the tempo (for synced delays) changed. */
+  private syncTone(): void {
+    const audio = this.audio ?? existingAudioEngine();
+    const doc = this.history.present;
+    const bpm = bpmOf(doc);
+    if (!audio || (this.toneSent && this.toneSent.tone === doc.tone && this.toneSent.bpm === bpm)) return;
+    audio.setTone(doc.tone, bpm);
+    this.toneSent = { tone: doc.tone, bpm };
   }
 
   private syncPlayback(doc: EditorDoc): void {
@@ -1262,11 +1349,9 @@ export class Editor {
     s.startMs = this.startMs;
     s.transport = this.transport;
     s.hoverNote = this.hoverNote;
-    s.ghost = this.ghost;
     const g = this.gesture;
     s.marquee = g?.kind === 'marquee' ? g : null;
     s.source = this.currentSource();
-    s.mode = this.prefs.mode;
     this.view.draw(s);
 
     if (clock) this.requestDraw();
@@ -1296,12 +1381,15 @@ export class Editor {
     for (const id of [...this.sources.keys()].slice(0, -2)) if (id !== keep && id !== current) this.sources.delete(id);
   }
 
+  /** The notes playback plays, ringing as if the pedal were down (maps don't keep the pedal). */
   private timedNotes(): TimedNote[] {
     if (!this.prefs.hearNotes) return [];
-    return this.history.present.notes.map((n) => {
-      const timeMs = this.tempo.tickToMs(n.tick);
-      return { timeMs, durationMs: this.tempo.tickToMs(n.tick + n.durationTicks) - timeMs, note: n.note, velocity: n.velocity };
-    });
+    return withAutoPedal(
+      this.history.present.notes.map((n) => {
+        const timeMs = this.tempo.tickToMs(n.tick);
+        return { timeMs, durationMs: this.tempo.tickToMs(n.tick + n.durationTicks) - timeMs, note: n.note, velocity: n.velocity };
+      }),
+    );
   }
 
   private readonly beats: BeatSource = (fromMs, toMs, visit) => {
@@ -1339,8 +1427,11 @@ export class Editor {
     return length > 0 ? stepTicks(ppq, length) : this.stepTicks() || ppq;
   }
 
-  private minNoteTicks(): number {
-    return this.stepTicks() || this.history.present.ppq / 16;
+  /** Shortest a note can be drawn or resized: a grid step, or with Alt (`free`) a 1/128 note, still wide enough to grab. */
+  private minNoteTicks(free = false): number {
+    const { ppq } = this.history.present;
+    if (free) return Math.max(1, Math.round(ppq / 32));
+    return this.stepTicks() || ppq / 16;
   }
 
   private tickAt(x: number): number {

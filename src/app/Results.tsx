@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { Game } from '../engine/Game';
 import { countsAsBest } from '../engine/judge/bests';
 import { JUDGMENTS, type Judgment } from '../engine/judge/Judge';
+import { MODE_NAMES } from '../engine/judge/modes';
 import { recordKey } from '../state/bests';
 import { Kbd } from './controls';
 import { useBests } from './useBests';
@@ -32,34 +33,45 @@ export function Results({ game }: { game: Game | null }) {
   }, [game]);
 
   if (!results) return null;
+  const auto = results.mode === 'auto';
   const details = [
+    MODE_NAMES[results.mode],
     HAND_LABELS[results.hands],
     `${Math.round(results.rate * 100)}% speed`,
-    ...(results.practice ? ['Wait mode'] : []),
-    ...(results.extraNotes > 0 ? [`${results.extraNotes} extra notes`] : []),
+    ...(results.extraNotes > 0 && !auto ? [`${results.extraNotes} extra notes`] : []),
     ...(results.skipped > 0 ? [`${results.skipped} out of reach, skipped`] : []),
   ];
 
   const newBest = lastRun?.newBest ?? false;
   const counted = countsAsBest(results);
   const previous = lastRun?.previousBest ?? null;
-  const bestNote = newBest
-    ? previous
-      ? `Up from ${(previous.accuracy * 100).toFixed(2)}%`
-      : 'Your first full-speed run of this part'
-    : counted
-      ? best
-        ? `Personal best ${(best.accuracy * 100).toFixed(2)}%`
-        : null
-      : 'Practice runs don’t set a personal best: play at 100% speed with wait mode off.';
+  const bestNote = auto
+    ? 'Auto play isn’t scored or saved. Pick another mode to play it yourself.'
+    : results.failed
+      ? 'Health ran out. Failed runs don’t set a personal best.'
+      : newBest
+        ? previous
+          ? `Up from ${(previous.accuracy * 100).toFixed(2)}%`
+          : 'Your first full-speed run of this part'
+        : counted
+          ? best
+            ? `Personal best ${(best.accuracy * 100).toFixed(2)}%`
+            : null
+          : results.practice
+            ? 'Practice runs don’t set a personal best: play at 100% speed in Normal or Survival.'
+            : 'Runs below 100% speed don’t set a personal best.';
+  const kicker = auto ? 'Auto play' : results.failed ? 'Failed' : newBest ? 'New personal best' : counted ? 'Results' : 'Practice run';
+  const kickerClass = results.failed ? 'kicker-fail' : newBest ? 'kicker-best' : '';
+  // A failed run shows F, like osu; the record keeps the grade its accuracy earned.
+  const grade = results.failed ? 'F' : results.grade;
 
   return (
     <div className="menu-overlay" role="dialog" aria-label="Results">
-      <div className={`kicker ${newBest ? 'kicker-best' : ''}`}>{newBest ? 'New personal best' : results.practice || !counted ? 'Practice run' : 'Results'}</div>
+      <div className={`kicker ${kickerClass}`}>{kicker}</div>
       <h2 className="menu-title">{song?.title}</h2>
 
       <div className="results-head">
-        <div className={`grade grade-${results.grade.toLowerCase()}`}>{results.grade}</div>
+        {!auto && <div className={`grade grade-${grade.toLowerCase()}`}>{grade}</div>}
         <div className="results-numbers">
           <div className="num results-accuracy">{(results.accuracy * 100).toFixed(2)}%</div>
           <div className="menu-sub">
@@ -76,7 +88,7 @@ export function Results({ game }: { game: Game | null }) {
           </div>
         ))}
       </dl>
-      <p className="menu-sub results-details" title={results.skipped > 0 ? "Wait mode didn't wait for notes your keyboard can't play" : undefined}>
+      <p className="menu-sub results-details" title={results.skipped > 0 ? "Practice didn't wait for notes your keyboard can't play" : undefined}>
         {details.join(' · ')}
       </p>
       {bestNote && <p className={`results-best ${newBest ? 'results-best-new' : ''}`}>{bestNote}</p>}

@@ -13,6 +13,7 @@ import {
   quantizeNotes,
   resizeNotes,
   setAudioSource,
+  setCover,
   setTempo,
   splitClip,
   stretchClip,
@@ -78,6 +79,14 @@ describe('editor doc', () => {
     const { doc, ids } = withNotes([[0, 60]]);
     expect(resizeNotes(doc, new Set(ids), -1000, 60).notes[0]!.durationTicks).toBe(60);
     expect(resizeNotes(doc, new Set(ids), 120, 60).notes[0]!.durationTicks).toBe(360);
+  });
+
+  it("doesn't lengthen a note that's already shorter than the minimum", () => {
+    const short = addNotes(emptyDoc(), [{ tick: 0, note: 60, durationTicks: 60, velocity: 80, partId: 'rh' }]);
+    const ids = new Set(short.ids);
+    expect(resizeNotes(short.doc, ids, 20, 240).notes[0]!.durationTicks).toBe(80); // a small drag, not a jump to 240
+    expect(resizeNotes(short.doc, ids, -1000, 240).notes[0]!.durationTicks).toBe(60); // its own length is the floor
+    expect(resizeNotes(short.doc, ids, -40, 15).notes[0]!.durationTicks).toBe(20); // a lower minimum (Alt) lets it shrink
   });
 
   it('quantizes starts and ends to the grid', () => {
@@ -156,5 +165,24 @@ describe('audio clips', () => {
     expect(left).toMatchObject({ startMs: 0, sourceStartMs: 0, sourceEndMs: 2000 });
     expect(right).toMatchObject({ startMs: 1000, sourceStartMs: 2000, sourceEndMs: 10_000, rate: 2 });
     expect(splitClip(doc, id, 99_000).rightId).toBeNull();
+  });
+});
+
+describe('cover image', () => {
+  const cover = 'data:image/jpeg;base64,/9j/4AAQ';
+
+  it('sets, keeps through the map and removes the cover', () => {
+    const doc = setCover(emptyDoc(), cover);
+    expect(mapFromDoc(doc).meta.cover).toBe(cover);
+    expect(docFromMap(mapFromDoc(doc)).meta.cover).toBe(cover);
+    const removed = setCover(doc, null);
+    expect('cover' in removed.meta).toBe(false);
+  });
+
+  it('returns the same doc when nothing changes', () => {
+    const doc = setCover(emptyDoc(), cover);
+    expect(setCover(doc, cover)).toBe(doc);
+    const none = emptyDoc();
+    expect(setCover(none, null)).toBe(none);
   });
 });

@@ -1,24 +1,28 @@
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { Editor } from '../engine/editor/Editor';
 import { bpmOf, clipById, clipDurationMs, MAX_BPM, MAX_RATE, meterOf, MIN_BPM, MIN_RATE } from '../engine/editor/doc';
 import type { MapLicense } from '../engine/map/types';
-import { editorStore, updateEditorPrefs } from '../state/editorStore';
+import { editorStore } from '../state/editorStore';
 import { Choices, Slider, Toggle } from './controls';
 import { formatTime, NumberField } from './editorControls';
-import { SoundSelect } from './SoundSelect';
 import { useEditor } from './useEditor';
-import { useKlavi } from './useKlavi';
 
-/** The editor's panel on the right: the map's details, tempo, sound, audio track, selection and help. */
+/** The editor's panel on the right: the selection, the map's details, tempo and the audio track. Tone and help open from the header. */
 export function EditorPanel({ editor }: { editor: Editor | null }) {
+  const panelRef = useRef<HTMLElement>(null);
+  const hasSelection = useEditor((s) => s.selection.count > 0);
+
+  // Selecting notes brings their section (hand, quantize…) into view at the top.
+  useEffect(() => {
+    if (hasSelection) panelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [hasSelection]);
+
   return (
-    <aside className="ed-panel">
+    <aside className="ed-panel" ref={panelRef}>
+      <SelectionSection editor={editor} />
       <MapSection editor={editor} />
       <TempoSection editor={editor} />
-      <SoundSection editor={editor} />
       <AudioSection editor={editor} />
-      <SelectionSection editor={editor} />
-      <HelpSection />
     </aside>
   );
 }
@@ -136,27 +140,6 @@ function TempoSection({ editor }: { editor: Editor | null }) {
         </p>
       )}
       <p className="hint">Changing the tempo keeps notes on their beats. The audio stays where it is, so set the tempo before placing notes.</p>
-    </Section>
-  );
-}
-
-function SoundSection({ editor }: { editor: Editor | null }) {
-  const hearNotes = useEditor((s) => s.prefs.hearNotes);
-  const metronomeVolume = useEditor((s) => s.prefs.metronomeVolume);
-  const audioReady = useKlavi((s) => s.audioReady);
-  return (
-    <Section title="Sound">
-      {!audioReady && (
-        <div className="ed-callout">
-          <button className="btn-soft" onClick={() => void editor?.enableAudio()} disabled={!editor}>
-            Enable sound
-          </button>
-          <span className="hint">Browsers start sound only after a click; playing a MIDI key doesn't count.</span>
-        </div>
-      )}
-      <SoundSelect />
-      <Toggle label="Hear the notes" description="Play the map's notes during playback" checked={hearNotes} onChange={(v) => updateEditorPrefs({ hearNotes: v })} />
-      <Slider label="Metronome volume" value={metronomeVolume} min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => updateEditorPrefs({ metronomeVolume: v })} />
     </Section>
   );
 }
@@ -287,7 +270,10 @@ function SelectionSection({ editor }: { editor: Editor | null }) {
         <span>Hand</span>
         <Choices label="Hand of selected notes" options={SELECTION_HANDS} value={selection.hand === 'L' || selection.hand === 'R' ? selection.hand : ('' as 'L')} onChange={(hand) => editor.setSelectionHand(hand)} />
       </div>
-      {selection.hand === 'mixed' && <span className="hint">Both hands (or accompaniment) selected.</span>}
+      <span className="hint">
+        {selection.hand === 'mixed' ? 'Both hands (or accompaniment) selected. ' : ''}
+        Keys: <kbd>[</kbd> left hand, <kbd>]</kbd> right hand.
+      </span>
       <div className="ed-actions">
         <button className="btn-soft" onClick={() => editor.quantizeSelection()} title="Snap starts and ends to the grid (Q)">
           Quantize
@@ -299,55 +285,6 @@ function SelectionSection({ editor }: { editor: Editor | null }) {
           Delete
         </button>
       </div>
-    </Section>
-  );
-}
-
-const SHORTCUTS: [string, string][] = [
-  ['Space', 'Play from the start marker / stop (back to it)'],
-  ['Shift+Space', 'Pause here (the start marker moves)'],
-  ['R', 'Record'],
-  ['M', 'Metronome'],
-  ['Q', 'Quantize selection'],
-  ['B', 'Split clip at the cursor'],
-  ['← →', 'Move notes (or the start marker) one grid step'],
-  ['↑ ↓', 'Up / down a semitone (Shift: octave)'],
-  ['Del', 'Delete'],
-  ['Ctrl Z / Y', 'Undo / redo'],
-  ['Ctrl C / V / D', 'Copy / paste at the cursor / duplicate'],
-  ['Ctrl+wheel', 'Zoom in time'],
-  ['Alt+wheel', 'Taller / shorter rows'],
-  ['Alt+drag', 'Ignore the grid'],
-];
-
-function HelpSection() {
-  const mode = useEditor((s) => s.prefs.mode);
-  return (
-    <Section title={mode === 'record' ? 'Recording' : 'Placing notes'}>
-      {mode === 'record' ? (
-        <p className="muted ed-help">
-          Click the bar numbers to set the start marker (the violet flag) and press <kbd>R</kbd>. After a bar of clicks, play along: notes land where you play
-          them. Stop (<kbd>R</kbd> or <kbd>Space</kbd>) and the cursor jumps back to the start marker, ready for another take. The new notes come in selected,
-          so <kbd>Q</kbd> snaps them to the grid.
-        </p>
-      ) : (
-        <p className="muted ed-help">
-          Click the grid to add a note, drag right to make it longer. Drag notes to move them, drag their right edge to resize, right-click to delete. Shift+drag
-          selects a box of notes.
-        </p>
-      )}
-      <details className="ed-shortcuts">
-        <summary>Keyboard shortcuts</summary>
-        <dl>
-          {SHORTCUTS.map(([keys, what]) => (
-            <div key={keys}>
-              <dt>{keys}</dt>
-              <dd>{what}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="hint">The computer keyboard also plays piano (A–', Z/X octave), so you can record without a MIDI keyboard.</p>
-      </details>
     </Section>
   );
 }

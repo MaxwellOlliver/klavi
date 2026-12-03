@@ -8,16 +8,13 @@ import type { SnapDivision } from '../engine/editor/grid';
  * goes here (the playhead position is pushed straight into the DOM).
  */
 
-/** Record: play along and the notes land where you played them. Place: click notes onto the grid. */
-export type EditorMode = 'record' | 'place';
 /** Which hand new notes go to; auto splits at middle C. */
 export type HandChoice = 'auto' | 'R' | 'L';
 export type TransportState = 'stopped' | 'playing' | 'count-in' | 'recording';
 
 export interface EditorPrefs {
-  mode: EditorMode;
   snap: SnapDivision;
-  /** Length of placed notes as a grid division; 0 = one grid step. */
+  /** Length of notes added with a double-click, as a grid division; 0 = one grid step. */
   noteLength: SnapDivision;
   hand: HandChoice;
   metronome: boolean;
@@ -51,7 +48,6 @@ export interface EditorState {
 }
 
 export const DEFAULT_EDITOR_PREFS: EditorPrefs = {
-  mode: 'place',
   snap: 16,
   noteLength: 0,
   hand: 'auto',
@@ -66,7 +62,10 @@ const PREFS_KEY = 'klavi.editor.v1';
 function loadPrefs(): EditorPrefs {
   try {
     const raw = globalThis.localStorage?.getItem(PREFS_KEY);
-    return raw ? { ...DEFAULT_EDITOR_PREFS, ...(JSON.parse(raw) as Partial<EditorPrefs>) } : DEFAULT_EDITOR_PREFS;
+    if (!raw) return DEFAULT_EDITOR_PREFS;
+    // `mode` (Record / Place) is gone: double-clicking adds notes, and recording needs no mode.
+    const { mode: _mode, ...stored } = JSON.parse(raw) as Partial<EditorPrefs> & { mode?: unknown };
+    return { ...DEFAULT_EDITOR_PREFS, ...stored };
   } catch {
     return DEFAULT_EDITOR_PREFS;
   }
