@@ -6,11 +6,13 @@ import type { KlaviMap } from '../engine/map/types';
 import { editorStore } from '../state/editorStore';
 import { loadMapAudio, mapStore, openMap, saveMap, saveMapAudio } from '../state/mapLibrary';
 import { klaviStore } from '../state/store';
-import { COVER_FILE_ACCEPT, isCoverFile, readCoverImage } from './coverImage';
+import { isCoverFile } from './coverImage';
 import { Icon, ToolButton } from './editorControls';
 import { downloadPackage } from './download';
 import { tileFor } from './tiles';
-import { EditorPanel } from './EditorPanel';
+import { AudioLane } from './AudioLane';
+import { ContextBar } from './ContextBar';
+import { MapDrawer, setCoverFromFile } from './MapDrawer';
 import { EditorToolbar } from './EditorToolbar';
 import { HelpModal } from './HelpModal';
 import { TONE_COLORS, TONE_ORDER, ToneModal } from './ToneModal';
@@ -38,7 +40,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [dialog, setDialog] = useState<'tone' | 'help' | null>(null);
+  const [dialog, setDialog] = useState<'tone' | 'help' | 'map' | null>(null);
 
   // Mount the editor once per map (StrictMode mounts twice in development; each mount cleans up after itself).
   useEffect(() => {
@@ -132,6 +134,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
           setDialog('tone');
         }}
         onHelp={() => setDialog('help')}
+        onMap={() => setDialog('map')}
       />
       <EditorToolbar editor={editor} />
       <div className="editor-body">
@@ -147,21 +150,31 @@ export function EditorScreen({ mapId, onPlay }: Props) {
           onDrop={onDrop}
         >
           <div className="editor-canvas" ref={hostRef} />
+          {editor && <AudioLane editor={editor} />}
+          {editor && <ContextBar editor={editor} />}
+          <EditorAlert />
           <PianoLoading />
           <SoundOff editor={editor} />
           {dragging && <div className="drop-hint">Drop audio (MP3, OGG, WAV), an image for the cover, a .klavi, a .mid or a .klavi.json</div>}
         </main>
-        <EditorPanel editor={editor} />
       </div>
       {dialog === 'tone' && editor && <ToneModal editor={editor} onClose={() => setDialog(null)} />}
       {dialog === 'help' && <HelpModal onClose={() => setDialog(null)} />}
+      {dialog === 'map' && editor && <MapDrawer editor={editor} mapId={mapId} onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
-function EditorHeader(props: { editor: Editor | null; mapId: string; saving: boolean; onPlay: () => void; onTone: () => void; onHelp: () => void }) {
+function EditorHeader(props: {
+  editor: Editor | null;
+  mapId: string;
+  saving: boolean;
+  onPlay: () => void;
+  onTone: () => void;
+  onHelp: () => void;
+  onMap: () => void;
+}) {
   const { editor, mapId, saving, onPlay } = props;
-  const title = useEditor((s) => s.doc?.meta.title ?? '');
   const noteCount = useEditor((s) => s.doc?.notes.length ?? 0);
   const canUndo = useEditor((s) => s.canUndo);
   const canRedo = useEditor((s) => s.canRedo);
@@ -172,8 +185,7 @@ function EditorHeader(props: { editor: Editor | null; mapId: string; saving: boo
         <BackIcon />
         Studio
       </button>
-      <CoverButton editor={editor} mapId={mapId} />
-      <span className="ed-title">{title || 'Untitled'}</span>
+      <MapButton mapId={mapId} onClick={props.onMap} disabled={!editor} />
       <span className={`ed-saved ${saving ? 'ed-saving' : ''}`}>{saving ? 'Saving…' : 'Saved'}</span>
       <div className="spacer" />
       <ToolButton icon="undo" label="Undo (Ctrl+Z)" onClick={() => editor?.undo()} disabled={!canUndo} />
@@ -201,65 +213,52 @@ function EditorHeader(props: { editor: Editor | null; mapId: string; saving: boo
 }
 
 /**
- * The map's cover in the header: click to pick an image (it becomes the
- * song's thumbnail in Studio and song select), × to remove it. Without one it
- * shows the map's gradient tile. Dropping an image on the editor works too.
+ * The map's cover and title in the header, as one button: it opens the map's
+ * details (title, composer, license, cover). The pencil says it's editable.
  */
-function CoverButton({ editor, mapId }: { editor: Editor | null; mapId: string }) {
+function MapButton({ mapId, onClick, disabled }: { mapId: string; onClick: () => void; disabled: boolean }) {
+  const title = useEditor((s) => s.doc?.meta.title ?? '');
   const cover = useEditor((s) => s.doc?.meta.cover);
-  const inputRef = useRef<HTMLInputElement>(null);
-
   return (
-    <div className={`ed-cover ${cover ? 'ed-cover-set' : ''}`}>
-      <button
-        type="button"
-        className="ed-cover-pick"
-        style={{ backgroundImage: tileFor(mapId, cover) }}
-        onClick={() => inputRef.current?.click()}
-        disabled={!editor}
-        aria-label={cover ? 'Change cover image' : 'Add cover image'}
-        title={cover ? 'Change the cover image' : 'Add a cover image: it shows as the thumbnail in song select and Studio'}
-      >
-        <ImageIcon />
-      </button>
-      {cover && (
-        <button type="button" className="ed-cover-remove" onClick={() => editor?.setCover(null)} aria-label="Remove cover image" title="Remove the cover image">
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-            <path d="m2 2 6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </button>
-      )}
-      <input
-        ref={inputRef}
-        type="file"
-        accept={COVER_FILE_ACCEPT}
-        hidden
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = ''; // picking the same file again still counts
-          if (file && editor) void setCoverFromFile(editor, file);
-        }}
-      />
-    </div>
+    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license and cover">
+      <span className="ed-map-cover" style={{ backgroundImage: tileFor(mapId, cover) }} aria-hidden="true" />
+      <span className="ed-title">{title || 'Untitled'}</span>
+      <span className="ed-map-edit" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M10.8 2.7a1.6 1.6 0 0 1 2.3 2.3l-7.6 7.6-3 .7.7-3z" />
+          <path d="m9.6 3.9 2.5 2.5" />
+        </svg>
+      </span>
+    </button>
   );
 }
 
-/** Shrink an image file into the map's cover, or say why it can't be one. */
-async function setCoverFromFile(editor: Editor, file: File): Promise<void> {
-  try {
-    editor.setCover(await readCoverImage(file));
-  } catch (err) {
-    editorStore.setState({ error: `Couldn't use ${file.name} as the cover: ${err instanceof Error ? err.message : String(err)}` });
-  }
+/**
+ * The last thing that went wrong (opening a file, loading the piano or the
+ * audio), shown over the piano roll until dismissed.
+ */
+function EditorAlert() {
+  const error = useEditor((s) => s.error);
+  const audioError = useEditor((s) => (s.audio.status === 'error' ? s.audio.message : null));
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const message = error ?? (audioError !== dismissed ? audioError : null);
+  if (!message) return null;
+  return (
+    <div className="ed-alert" role="alert">
+      <span>{message}</span>
+      <button
+        type="button"
+        className="link"
+        onClick={() => {
+          if (error) editorStore.setState({ error: null });
+          else setDismissed(audioError);
+        }}
+      >
+        Dismiss
+      </button>
+    </div>
+  );
 }
-
-const ImageIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="5" width="18" height="14" rx="2.5" />
-    <circle cx="9" cy="10" r="1.6" />
-    <path d="m21 16-5-5-8 8" />
-  </svg>
-);
 
 /** Opens the tone window; its LEDs show which effects the map uses. */
 function ToneButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {

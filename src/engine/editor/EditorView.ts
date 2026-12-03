@@ -327,25 +327,14 @@ export class EditorView {
     ctx.fillStyle = C.rulerLine;
     ctx.fillRect(0, top + AUDIO_HEIGHT - 1, vp.width, 1);
 
-    // Label in the keys column.
+    // The label column: the app lays the track's label and controls (volume, mute, file menu) over it,
+    // and the hint for an empty lane.
     ctx.fillStyle = C.ruler;
     ctx.fillRect(0, top, KEYS_WIDTH, AUDIO_HEIGHT - 1);
-    ctx.fillStyle = C.faint;
-    ctx.font = `700 10px ${FONT}`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-    ctx.fillText('AUDIO', KEYS_WIDTH / 2, top + AUDIO_HEIGHT / 2);
-    ctx.textAlign = 'left';
 
     const track = s.doc.audio;
+    if (!track) return;
     this.clipTo(KEYS_WIDTH, top, vp.width - KEYS_WIDTH, AUDIO_HEIGHT - 1);
-    if (!track) {
-      ctx.fillStyle = C.faint;
-      ctx.font = `500 12px ${FONT}`;
-      ctx.fillText('Drop an MP3, OGG or WAV here (or use “Load audio”) to map along to the song', KEYS_WIDTH + 14, top + AUDIO_HEIGHT / 2);
-      ctx.restore();
-      return;
-    }
 
     const y = top + 5;
     const h = AUDIO_HEIGHT - 11;

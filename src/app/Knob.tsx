@@ -25,6 +25,8 @@ interface Props {
   /** Neon colour of the arc. */
   color: string;
   title?: string;
+  /** 'small': a compact dial without text under it; the value shows in a bubble while you hover or turn it. */
+  size?: 'normal' | 'small';
 }
 
 /**
@@ -126,7 +128,7 @@ export function Knob(props: Props) {
   const angle = START + props.position * SWEEP;
   const from = props.bipolar ? 0 : START;
   return (
-    <div className={`knob ${props.dim ? 'knob-dim' : ''} ${active ? 'knob-active' : ''}`} style={{ '--knob': props.color } as CSSProperties}>
+    <div className={`knob knob-${props.size ?? 'normal'} ${props.dim ? 'knob-dim' : ''} ${active ? 'knob-active' : ''}`} style={{ '--knob': props.color } as CSSProperties}>
       <div
         ref={ref}
         className="knob-dial"
@@ -164,7 +166,7 @@ export function Knob(props: Props) {
         </svg>
       </div>
       <span className="knob-display">{props.display}</span>
-      <span className="knob-label">{props.label}</span>
+      {props.size !== 'small' && <span className="knob-label">{props.label}</span>}
     </div>
   );
 }

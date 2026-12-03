@@ -1125,6 +1125,7 @@ export class Editor {
           this.toStart();
           return true;
         case 'Escape':
+          if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return false; // closes the dialog, nothing else
           if (this.gesture) this.onPointerCancel();
           else if (this.clock) this.stop();
           else this.clearSelection();

@@ -22,6 +22,7 @@ export function SettingsScreen({ game, onClose }: { game: Game | null; onClose: 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (e.target instanceof Element && e.target.closest('[role="listbox"]')) return; // an open list closes first
       e.stopImmediatePropagation();
       onClose();
     };

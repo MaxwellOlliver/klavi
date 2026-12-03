@@ -1,9 +1,13 @@
-import { useId, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { SOUND_GROUPS, SOUNDS, soundInfo, type SoundId } from '../engine/audio/sounds';
 import { klaviStore, updateSettings } from '../state/store';
+import { Select, type SelectEntry } from './Select';
 import { useKlavi } from './useKlavi';
 
-const PLAYER_CHOICE = '';
+const SOUND_OPTIONS: SelectEntry<SoundId | null>[] = SOUND_GROUPS.map((group) => ({
+  group,
+  options: SOUNDS.filter((s) => s.group === group).map((s) => ({ value: s.id, label: s.name })),
+}));
 
 /**
  * A list of the instrument sounds, with the loading progress and any error
@@ -19,13 +23,12 @@ export function SoundPicker(props: {
   /** Under the list; defaults to the chosen sound's description. */
   hint?: ReactNode;
 }) {
-  const id = useId();
   const loading = useKlavi((s) => s.soundLoading);
   const error = useKlavi((s) => s.soundError);
 
   return (
     <div className="field">
-      <label className="field-label" htmlFor={id}>
+      <span className="field-label">
         {props.label}
         {loading && (
           <span className="field-value" role="status">
@@ -33,24 +36,14 @@ export function SoundPicker(props: {
             {loading.total ? ` ${loading.loaded}/${loading.total}` : '…'}
           </span>
         )}
-      </label>
-      <select
-        id={id}
-        className="text"
-        value={props.value ?? PLAYER_CHOICE}
-        onChange={(e) => props.onChange(e.target.value === PLAYER_CHOICE ? null : (e.target.value as SoundId))}
-      >
-        {props.playerChoice !== undefined && <option value={PLAYER_CHOICE}>{props.playerChoice}</option>}
-        {SOUND_GROUPS.map((group) => (
-          <optgroup key={group} label={group}>
-            {SOUNDS.filter((s) => s.group === group).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+      </span>
+      <Select
+        ariaLabel={props.label}
+        className="sel-sound"
+        value={props.value}
+        onChange={props.onChange}
+        options={props.playerChoice !== undefined ? [{ value: null, label: props.playerChoice }, ...SOUND_OPTIONS] : SOUND_OPTIONS}
+      />
       <span className="hint">{props.hint ?? (props.value ? soundInfo(props.value).description : null)}</span>
       {error && (
         <span className="sound-error" role="alert">

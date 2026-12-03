@@ -33,6 +33,16 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
           in selected, so <kbd>Q</kbd> snaps them to the grid.
         </p>
         <p className="muted ed-help">
+          <strong>Audio:</strong> drop the song on the timeline, or use Load audio in the audio lane. Drag a clip to line its beats up with the grid; drag its
+          ends to trim, Alt+drag an end to stretch, and hold Shift to snap to the grid. Split (<kbd>B</kbd>) and delete parts to make a shorter version.
+          Click a clip to set its start, speed and trim exactly in the bar at the bottom. The knob and speaker next to the lane&apos;s label set its volume
+          and mute it.
+        </p>
+        <p className="muted ed-help">
+          <strong>Tempo:</strong> hover the metronome button to set the tempo (or tap it), the time signature and the count-in before recording. Changing the tempo keeps notes on their
+          beats but leaves the audio where it is, so set it before placing notes. The cover and title in the header open the map&apos;s details.
+        </p>
+        <p className="muted ed-help">
           <strong>Tone</strong> (in the header) sets the instrument and the effects the notes play through. Both are saved in the map, so the song sounds
           the same in song select and in the game.
         </p>
