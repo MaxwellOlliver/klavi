@@ -1,0 +1,137 @@
+/* The audio lane's controls, laid over the canvas, and its file menu. */
+
+.lane {
+  position: absolute;
+  top: var(--lane-top);
+  left: 0;
+  right: 0;
+  height: var(--lane-h);
+  pointer-events: none;
+}
+
+.lane-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--lane-head);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.lane-title {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font: 700 9.5px/1 var(--font);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.lane-mix {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lane-menu-btn,
+.lane-mute {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.lane-menu-btn {
+  width: 18px;
+  height: 16px;
+}
+
+.lane-mute {
+  width: 22px;
+  height: 22px;
+}
+
+.lane-menu-btn:hover,
+.lane-menu-btn[data-popup-open],
+.lane-mute:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.lane-mute-on {
+  color: var(--danger);
+}
+
+.lane-mute-on:hover {
+  color: var(--danger);
+}
+
+.lane .knob {
+  pointer-events: auto;
+}
+
+.lane-empty {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--lane-head) + 14px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.lane-load {
+  padding: 6px 14px;
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+/* The file menu shares the select's popup look (.sel-popup, .sel-item) */
+.lane-menu {
+  min-width: 220px;
+  padding: 6px;
+}
+
+.lane-menu-head {
+  padding: 6px 10px 4px;
+}
+
+.lane-menu-file {
+  max-width: 260px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.lane-menu-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.lane-menu-item {
+  grid-template-columns: 1fr;
+  padding-left: 10px;
+  font-weight: 500;
+}
+
+.lane-menu-danger[data-highlighted] {
+  background: rgba(255, 77, 109, 0.14);
+  color: #ff8095;
+}

@@ -1,0 +1,78 @@
+/* The bar for the current selection, floating over the bottom of the piano roll. */
+
+.ctx-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 20px;
+  max-width: calc(100% - 48px);
+  padding: 10px 12px 10px 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(13, 13, 28, 0.94);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  transform: translateX(-50%);
+  animation: ctx-rise 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes ctx-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+.ctx-what {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.ctx-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ctx-group .choices {
+  gap: 12px;
+}
+
+.ctx-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ctx-actions .btn-soft {
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
+.ctx-delete {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.ctx-delete:hover:not(:disabled) {
+  color: #ff8095;
+}
+
+.ctx-num .nf-group {
+  width: 76px;
+}
+
+.ctx-num-wide .nf-group {
+  width: 132px;
+}
+
+.ctx-info {
+  white-space: nowrap;
+}

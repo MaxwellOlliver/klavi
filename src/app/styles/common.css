@@ -1,0 +1,108 @@
+/* Text styles and small pieces several screens share: hints, labels, kickers, the search field, the neon floor. */
+
+.song-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.muted {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.hint {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-faint);
+  margin: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drop-hint {
+  position: absolute;
+  inset: 16px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--primary);
+  border-radius: 18px;
+  background: rgba(139, 92, 255, 0.1);
+  font-size: 18px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.label-k {
+  display: block;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--primary-text);
+}
+
+.kicker-danger {
+  color: var(--danger);
+}
+
+.neon-floor {
+  position: absolute;
+  left: -40%;
+  right: -40%;
+  bottom: 0;
+  height: 300px;
+  transform-origin: 50% 100%;
+  transform: perspective(260px) rotateX(58deg);
+  background-image:
+    linear-gradient(rgba(255, 43, 214, 0.32) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(139, 92, 255, 0.3) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: linear-gradient(0deg, #000 5%, transparent 80%);
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text-faint);
+}
+
+.search:focus-within {
+  border-bottom-color: var(--primary);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: 400 14px var(--font);
+  color: var(--text);
+}
+
+.search input::placeholder {
+  color: var(--text-faint);
+}

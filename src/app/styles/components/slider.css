@@ -1,0 +1,44 @@
+/* Slider (components/Slider.tsx): a thin track with a glowing violet fill. */
+
+.slider-control {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.slider-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.slider-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), #b38bff);
+}
+
+.slider-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid var(--primary);
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  transition: scale 0.15s;
+}
+
+.slider-thumb:hover,
+.slider[data-dragging] .slider-thumb {
+  scale: 1.15;
+}
+
+.slider-thumb:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}

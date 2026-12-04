@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { DecodedAudio } from '../engine/editor/AudioSource';
-import type { Game } from '../engine/Game';
-import type { KlaviMap } from '../engine/map/types';
-import { createMap, loadMaps, openMap, saveMapAudio } from '../state/mapLibrary';
-import { loadLibrary, setStudioSong } from '../state/songLibrary';
-import type { AudioFile } from './download';
-import { EditorScreen } from './EditorScreen';
-import { GameStage } from './GameStage';
-import { SettingsScreen } from './SettingsScreen';
-import { StudioLibrary } from './StudioLibrary';
-import { useKlavi } from './useKlavi';
-import { useMaps } from './useMaps';
+import type { DecodedAudio } from '@/engine/editor/AudioSource';
+import type { Game } from '@/engine/Game';
+import type { KlaviMap } from '@/engine/map/types';
+import { createMap, loadMaps, openMap, saveMapAudio } from '@/state/mapLibrary';
+import { loadLibrary, setStudioSong } from '@/state/songLibrary';
+import { GameStage } from './features/play/GameStage';
+import { SettingsScreen } from './features/settings/SettingsScreen';
+import { EditorScreen } from './features/studio/editor/EditorScreen';
+import { StudioLibrary } from './features/studio/StudioLibrary';
+import { useKlavi } from './hooks/useKlavi';
+import { useMaps } from './hooks/useMaps';
+import type { AudioFile } from './lib/download';
 
 type Screen = 'play' | 'studio';
 
