@@ -34,8 +34,10 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
         </p>
         <p className="muted ed-help">
           <strong>Pedal:</strong> play your MIDI keyboard&apos;s sustain pedal while recording and it&apos;s kept too, in the lane under the audio. The song
-          then sounds the way you pedalled it in Studio, song select and the game; a take that uses the pedal replaces the pedal where it plays. Without a
-          recorded pedal, notes ring a little by themselves. The &middot;&middot;&middot; next to the lane&apos;s label removes it. It never affects scoring.
+          then sounds the way you pedalled it in Studio, song select and the game; a take that uses the pedal replaces the pedal where it plays. Drag a
+          press to move it, or drag its ends to change when the pedal goes down and comes up (Alt ignores the grid); double-click the lane to add a press
+          and right-click one to delete it. Without a recorded pedal, notes ring a little by themselves; the &middot;&middot;&middot; next to the
+          lane&apos;s label goes back to that. It never affects scoring.
         </p>
         <p className="muted ed-help">
           <strong>Audio:</strong> drop the song on the timeline, or use Load audio in the audio lane. Drag a clip to line its beats up with the grid; drag its

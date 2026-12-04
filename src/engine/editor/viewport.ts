@@ -7,7 +7,7 @@ export const RULER_HEIGHT = 26;
 /** The audio track, under the ruler. */
 export const AUDIO_HEIGHT = 78;
 /** The sustain pedal, between the audio track and the notes. */
-export const PEDAL_HEIGHT = 20;
+export const PEDAL_HEIGHT = 26;
 /** Top of the pedal lane. */
 export const PEDAL_TOP = RULER_HEIGHT + AUDIO_HEIGHT;
 

@@ -359,6 +359,73 @@ export function recordPedal(doc: EditorDoc, fromTick: number, toTick: number, ta
   return { ...doc, pedal: replacePedal(doc.pedal ?? [], fromTick, toTick, take) };
 }
 
+// Presses are edited by their index in doc.pedal. Every edit keeps them sorted and apart
+// (two may touch: that's a re-pedal), so an index stays valid for the whole of a drag.
+
+const pressEnd = (p: PedalSpan): number => p.tick + p.durationTicks;
+
+function withPress(doc: EditorDoc, index: number, press: PedalSpan): EditorDoc {
+  const pedal = doc.pedal!.slice();
+  pedal[index] = press;
+  return { ...doc, pedal };
+}
+
+/** Where press `index` may sit: after the one before it (or the song start) and before the next. */
+function pressRoom(pedal: readonly PedalSpan[], index: number): { from: number; to: number } {
+  return { from: index > 0 ? pressEnd(pedal[index - 1]!) : 0, to: pedal[index + 1]?.tick ?? Number.POSITIVE_INFINITY };
+}
+
+/**
+ * A press from `tick`, cut short where the next one starts. Nothing happens
+ * on top of a press. The first one added by hand gives the map a recorded
+ * pedal, so the rest of the song then sounds without sustain.
+ */
+export function addPress(doc: EditorDoc, tick: number, durationTicks: number): EditorDoc {
+  const start = Math.max(0, Math.round(tick));
+  const pedal = doc.pedal ?? [];
+  if (pedal.some((p) => p.tick <= start && start < pressEnd(p))) return doc;
+  const index = pedal.findIndex((p) => p.tick > start);
+  const at = index === -1 ? pedal.length : index;
+  const length = Math.min(Math.round(durationTicks), (pedal[at]?.tick ?? Number.POSITIVE_INFINITY) - start);
+  if (!(length >= 1)) return doc;
+  return { ...doc, pedal: [...pedal.slice(0, at), { tick: start, durationTicks: length }, ...pedal.slice(at)] };
+}
+
+/** Move press `index` by whole ticks, as far as its neighbours and the song start let it. */
+export function movePress(doc: EditorDoc, index: number, dTicks: number): EditorDoc {
+  const press = doc.pedal?.[index];
+  if (!press) return doc;
+  const room = pressRoom(doc.pedal!, index);
+  const tick = clamp(press.tick + Math.round(dTicks), room.from, room.to - press.durationTicks);
+  return tick === press.tick ? doc : withPress(doc, index, { tick, durationTicks: press.durationTicks });
+}
+
+/**
+ * Put where the pedal goes down (`start`) or comes up (`end`) on `tick`. The
+ * press stays at least `minTicks` long (one already shorter can't shrink) and
+ * stops at its neighbours.
+ */
+export function setPressEdge(doc: EditorDoc, index: number, edge: 'start' | 'end', tick: number, minTicks: number): EditorDoc {
+  const press = doc.pedal?.[index];
+  if (!press) return doc;
+  const room = pressRoom(doc.pedal!, index);
+  const shortest = Math.max(1, Math.min(Math.round(minTicks), press.durationTicks));
+  const end = pressEnd(press);
+  const at = Math.round(tick);
+  const next =
+    edge === 'start'
+      ? { tick: clamp(at, room.from, end - shortest), end }
+      : { tick: press.tick, end: clamp(at, press.tick + shortest, room.to) };
+  if (next.tick === press.tick && next.end === end) return doc;
+  return withPress(doc, index, { tick: next.tick, durationTicks: next.end - next.tick });
+}
+
+/** Delete press `index`. The pedal stays recorded, even with no presses left (then nothing sustains). */
+export function deletePress(doc: EditorDoc, index: number): EditorDoc {
+  if (!doc.pedal?.[index]) return doc;
+  return { ...doc, pedal: doc.pedal.filter((_, i) => i !== index) };
+}
+
 /** Forget the recorded pedal: playback goes back to ringing notes by itself. */
 export function clearPedal(doc: EditorDoc): EditorDoc {
   if (!doc.pedal) return doc;

@@ -39,6 +39,8 @@ export interface ViewState {
   selectedClipId: number | null;
   take: readonly TakeNote[];
   takePedal: TakePedal | null;
+  /** The pedal press under the pointer or being dragged (its index in doc.pedal). */
+  hotPress: number | null;
   /** Where held take notes currently end. */
   nowTick: number;
   /** Play cursor: the current time (drawn only while playing). */
@@ -58,6 +60,12 @@ export interface ViewState {
 export interface NoteHit {
   note: EditorNote;
   edge: 'body' | 'end';
+}
+
+export interface PressHit {
+  /** Index in doc.pedal. */
+  index: number;
+  edge: 'body' | 'start' | 'end';
 }
 
 export interface ClipHit {
@@ -101,6 +109,7 @@ const C = {
   other: '#5a5a7a',
   take: '#ff5470',
   pedal: 'rgba(185, 164, 255, 0.3)',
+  pedalHot: 'rgba(185, 164, 255, 0.5)',
   pedalEdge: '#b9a4ff',
   noteEdge: 'rgba(255, 255, 255, 0.4)',
   noteText: '#05050c',
@@ -116,6 +125,11 @@ const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A�
 const noteName = (n: number) => `${NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
 /** Pixels at a clip's ends that trim (or, with Alt, stretch) instead of moving it. */
 const CLIP_EDGE_PX = 7;
+/** Pixels at a pedal press's ends that move where the pedal goes down or comes up. */
+const PRESS_EDGE_PX = 6;
+/** Where presses sit in the pedal lane. */
+const PRESS_Y = PEDAL_TOP + 7;
+const PRESS_H = PEDAL_HEIGHT - 15;
 
 /**
  * Draws the piano roll on a 2D canvas: ruler, audio track, note grid and the
@@ -183,6 +197,21 @@ export class EditorView {
       if (x < x0 - 2 || x > x1 + 2) continue;
       const grip = Math.min(CLIP_EDGE_PX, (x1 - x0) / 4);
       return { clip, edge: x <= x0 + grip ? 'start' : x >= x1 - grip ? 'end' : 'body' };
+    }
+    return null;
+  }
+
+  /** The pedal press at a point: its body, or one of its ends (the later press wins where two touch). */
+  hitPress(x: number, y: number, doc: EditorDoc, tempo: TempoMap): PressHit | null {
+    const pedal = doc.pedal;
+    if (this.vp.region(x, y) !== 'pedal' || !pedal) return null;
+    for (let i = pedal.length - 1; i >= 0; i--) {
+      const p = pedal[i]!;
+      const x0 = this.vp.xOf(tempo.tickToMs(p.tick));
+      const x1 = Math.max(x0 + 2, this.vp.xOf(tempo.tickToMs(p.tick + p.durationTicks)));
+      if (x < x0 - 3 || x > x1 + 3) continue;
+      const grip = Math.min(PRESS_EDGE_PX, (x1 - x0) / 3);
+      return { index: i, edge: x <= x0 + grip ? 'start' : x >= x1 - grip ? 'end' : 'body' };
     }
     return null;
   }
@@ -444,9 +473,11 @@ export class EditorView {
 
     const take = s.takePedal;
     const takeEnd = take ? Math.max(take.fromTick, s.nowTick) : 0;
-    for (const span of s.doc.pedal ?? []) {
+    const pedal = s.doc.pedal ?? [];
+    for (let i = 0; i < pedal.length; i++) {
+      const span = pedal[i]!;
       if (span.tick > t1) break;
-      if (span.tick + span.durationTicks >= t0) this.drawPress(s, span.tick, span.tick + span.durationTicks, C.pedal, C.pedalEdge);
+      if (span.tick + span.durationTicks >= t0) this.drawPress(s, span.tick, span.tick + span.durationTicks, i === s.hotPress ? C.pedalHot : C.pedal, C.pedalEdge);
     }
     if (take && takeEnd > take.fromTick) {
       // The take replaces the pedal it plays over: blank that stretch and show the take's presses instead.
@@ -472,12 +503,10 @@ export class EditorView {
     const { ctx, vp } = this;
     const x0 = vp.xOf(s.tempo.tickToMs(fromTick));
     const x1 = vp.xOf(s.tempo.tickToMs(toTick));
-    const y = PEDAL_TOP + 5;
-    const h = PEDAL_HEIGHT - 11;
     ctx.fillStyle = fill;
-    ctx.fillRect(x0, y, Math.max(2, x1 - x0 - 1), h);
+    ctx.fillRect(x0, PRESS_Y, Math.max(2, x1 - x0 - 1), PRESS_H);
     ctx.fillStyle = edge;
-    ctx.fillRect(x0, y - 2, 2, h + 4);
+    ctx.fillRect(x0, PRESS_Y - 3, 2, PRESS_H + 6);
   }
 
   private drawRuler(s: ViewState, t0: number, t1: number): void {

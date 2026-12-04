@@ -21,17 +21,20 @@ import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './Au
 import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
+  addPress,
   bpmOf,
   clearPedal,
   clipAt,
   clipById,
   deleteClip,
   deleteNotes,
+  deletePress,
   docFromMap,
   emptyDoc,
   mapFromDoc,
   moveClip,
   moveNotes,
+  movePress,
   notesInBox,
   partForHand,
   partOf,
@@ -50,6 +53,7 @@ import {
   setMeta,
   setMeter,
   setNotesPart,
+  setPressEdge,
   setTempo,
   setTone,
   splitClip,
@@ -75,7 +79,9 @@ type Gesture =
   | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
   | { kind: 'clip-move'; base: EditorDoc; id: number; startX: number; origStartMs: number }
   | { kind: 'clip-trim'; base: EditorDoc; id: number; edge: 'start' | 'end' }
-  | { kind: 'clip-stretch'; base: EditorDoc; id: number; edge: 'start' | 'end' };
+  | { kind: 'clip-stretch'; base: EditorDoc; id: number; edge: 'start' | 'end' }
+  /** Dragging a pedal press (body) or where it goes down or comes up (start, end); `from` is that tick at the start. */
+  | { kind: 'press'; base: EditorDoc; index: number; edge: 'body' | 'start' | 'end'; from: number; startX: number; moved: boolean };
 
 interface Recording {
   /** Where the take starts (the playhead when Record was pressed). */
@@ -153,6 +159,8 @@ export class Editor {
 
   private gesture: Gesture | null = null;
   private hoverNote: number | null = null;
+  /** Index of the pedal press under the pointer. */
+  private hoverPress: number | null = null;
   private readonly pressed = new Set<number>();
   /** The sustain pedal, as the last event left it (a take starting with it down records that). */
   private pedalDown = false;
@@ -184,6 +192,7 @@ export class Editor {
       selectedClipId: null,
       take: [],
       takePedal: null,
+      hotPress: null,
       nowTick: 0,
       playheadMs: 0,
       startMs: 0,
@@ -857,11 +866,16 @@ export class Editor {
     if (!this.audio) void this.enableAudio(); // this is a user gesture: unlock audio and start loading the piano
 
     if (e.button === 2) {
-      // Right-click deletes a note.
+      // Right-click deletes a note or a pedal press.
       const hit = region === 'notes' ? this.view.hitNote(x, y, doc, this.tempo) : null;
       if (hit) {
         this.selected.delete(hit.note.id);
         this.commit(deleteNotes(doc, new Set([hit.note.id])));
+      }
+      const press = region === 'pedal' ? this.view.hitPress(x, y, doc, this.tempo) : null;
+      if (press) {
+        this.hoverPress = null;
+        this.commit(deletePress(doc, press.index));
       }
       return;
     }
@@ -876,6 +890,8 @@ export class Editor {
       this.audition(note);
     } else if (region === 'audio') {
       this.pointerDownAudio(e, x, y, doc);
+    } else if (region === 'pedal') {
+      this.pointerDownPedal(x, y, doc);
     } else if (region === 'notes') {
       this.pointerDownNotes(e, x, y, doc);
     }
@@ -895,6 +911,16 @@ export class Editor {
       else this.gesture = { kind: 'clip-trim', base: doc, id, edge: hit.edge };
     }
     this.changed(false);
+  }
+
+  /** On a pedal press: drag it, or drag where it goes down or comes up. Double-clicking empty lane adds one (onDoubleClick). */
+  private pointerDownPedal(x: number, y: number, doc: EditorDoc): void {
+    const hit = this.view.hitPress(x, y, doc, this.tempo);
+    const press = hit ? doc.pedal?.[hit.index] : undefined;
+    if (!hit || !press) return;
+    this.history.begin();
+    const from = hit.edge === 'end' ? press.tick + press.durationTicks : press.tick;
+    this.gesture = { kind: 'press', base: doc, index: hit.index, edge: hit.edge, from, startX: x, moved: false };
   }
 
   private pointerDownNotes(e: PointerEvent, x: number, y: number, doc: EditorDoc): void {
@@ -939,6 +965,14 @@ export class Editor {
     const { x, y } = this.local(e);
     const vp = this.view.vp;
     const doc = this.history.present;
+    if (vp.region(x, y) === 'pedal') {
+      // A press as long as a note added here would be, from the grid line before the pointer.
+      if (this.view.hitPress(x, y, doc, this.tempo)) return;
+      const next = addPress(doc, Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey)), this.noteLengthTicks());
+      if (next !== doc) this.commit(next);
+      this.updateHover(x, y, e);
+      return;
+    }
     if (vp.region(x, y) !== 'notes' || this.view.hitNote(x, y, doc, this.tempo)) return;
     const note = vp.noteAt(y);
     const tick = Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey));
@@ -1014,6 +1048,16 @@ export class Editor {
         this.history.preview(stretchClip(g.base, g.id, g.edge, ms));
         break;
       }
+      case 'press': {
+        // Only once the pointer has really moved, so a click doesn't snap an off-grid press to the grid.
+        if (!g.moved && Math.abs(x - g.startX) < 3) return;
+        g.moved = true;
+        const tick = this.snapTick(g.from + this.tickAt(x) - this.tickAt(g.startX), 'round', e.altKey);
+        this.history.preview(
+          g.edge === 'body' ? movePress(g.base, g.index, tick - g.from) : setPressEdge(g.base, g.index, g.edge, tick, this.minNoteTicks(e.altKey)),
+        );
+        break;
+      }
     }
     this.changed(false);
   };
@@ -1044,6 +1088,7 @@ export class Editor {
   private readonly onPointerLeave = (): void => {
     if (this.gesture) return;
     this.hoverNote = null;
+    this.hoverPress = null;
     this.requestDraw();
   };
 
@@ -1078,7 +1123,14 @@ export class Editor {
     const region = vp.region(x, y);
     let cursor = 'default';
     let hoverNote: number | null = null;
-    if (region === 'notes') {
+    let hoverPress: number | null = null;
+    if (region === 'pedal') {
+      const hit = this.view.hitPress(x, y, doc, this.tempo);
+      if (hit) {
+        hoverPress = hit.index;
+        cursor = hit.edge === 'body' ? 'grab' : 'ew-resize';
+      }
+    } else if (region === 'notes') {
       hoverNote = vp.noteAt(y);
       const hit = this.view.hitNote(x, y, doc, this.tempo);
       if (hit) cursor = hit.edge === 'end' ? 'ew-resize' : 'grab';
@@ -1089,8 +1141,9 @@ export class Editor {
       cursor = 'pointer';
     }
     this.view.canvas.style.cursor = cursor;
-    if (hoverNote !== this.hoverNote) {
+    if (hoverNote !== this.hoverNote || hoverPress !== this.hoverPress) {
       this.hoverNote = hoverNote;
+      this.hoverPress = hoverPress;
       this.requestDraw();
     }
   }
@@ -1404,6 +1457,7 @@ export class Editor {
     s.hoverNote = this.hoverNote;
     const g = this.gesture;
     s.marquee = g?.kind === 'marquee' ? g : null;
+    s.hotPress = g?.kind === 'press' ? g.index : this.hoverPress;
     s.source = this.currentSource();
     this.view.draw(s);
 
