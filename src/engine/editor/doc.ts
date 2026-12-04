@@ -7,8 +7,10 @@ import {
   type MapNote,
   type MapPart,
   type MeterPoint,
+  type PedalSpan,
   type TempoPoint,
 } from '../map/types';
+import { replacePedal } from '../map/pedal';
 import type { MapTone } from '../map/tone';
 
 /**
@@ -58,6 +60,12 @@ export interface EditorDoc {
   audio: AudioTrack | null;
   /** The map's effects; undefined until first changed, so opening an older map doesn't change it. */
   tone?: MapTone;
+  /**
+   * The sustain pedal as recorded or imported: sorted spans in ticks, so they
+   * keep their beats like the notes. Undefined while none was recorded, and
+   * playback then rings the notes as if the pedal were down (audio/sustain.ts).
+   */
+  pedal?: PedalSpan[];
   nextId: number;
 }
 
@@ -135,6 +143,7 @@ export function docFromMap(map: KlaviMap): EditorDoc {
     nextId,
   };
   if (map.tone) doc.tone = map.tone;
+  if (map.pedal) doc.pedal = map.pedal.map((p) => ({ ...p }));
   return doc;
 }
 
@@ -166,6 +175,7 @@ export function mapFromDoc(doc: EditorDoc): KlaviMap {
     };
   }
   if (doc.tone) map.tone = doc.tone;
+  if (doc.pedal) map.pedal = doc.pedal.map((p) => ({ ...p }));
   return map;
 }
 
@@ -337,6 +347,23 @@ export function setCover(doc: EditorDoc, cover: string | null): EditorDoc {
   const { cover: current, ...meta } = doc.meta;
   if ((current ?? null) === cover) return doc;
   return { ...doc, meta: cover === null ? meta : { ...meta, cover } };
+}
+
+// ── Sustain pedal ─────────────────────────────────────────────────────
+
+/**
+ * What a recording played on the pedal between fromTick and toTick replaces
+ * whatever pedal was there. The first one gives the map a recorded pedal.
+ */
+export function recordPedal(doc: EditorDoc, fromTick: number, toTick: number, take: readonly PedalSpan[]): EditorDoc {
+  return { ...doc, pedal: replacePedal(doc.pedal ?? [], fromTick, toTick, take) };
+}
+
+/** Forget the recorded pedal: playback goes back to ringing notes by itself. */
+export function clearPedal(doc: EditorDoc): EditorDoc {
+  if (!doc.pedal) return doc;
+  const { pedal: _cleared, ...rest } = doc;
+  return rest;
 }
 
 // ── Audio ─────────────────────────────────────────────────────────────

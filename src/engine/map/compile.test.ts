@@ -33,3 +33,11 @@ describe('compileMap', () => {
     expect(compileMap(rightOnly, 'L').playerRange).toBeNull();
   });
 });
+
+describe('compileMap pedal', () => {
+  it('gives the recorded pedal in ms, and null without one', () => {
+    expect(compileMap(map, 'both').pedal).toBeNull();
+    const pedalled = { ...map, pedal: [{ tick: 480, durationTicks: 960 }] };
+    expect(compileMap(pedalled, 'both').pedal).toEqual([{ startMs: 500, endMs: 1500 }]);
+  });
+});

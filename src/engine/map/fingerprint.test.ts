@@ -18,6 +18,7 @@ describe('mapFingerprint', () => {
     map.parts[0]!.notes[0]!.velocity = 1;
     map.parts[0]!.notes[0]!.durationTicks *= 2;
     map.parts.reverse();
+    map.pedal = [{ tick: 0, durationTicks: 960 }];
     expect(mapFingerprint(map)).toBe(base);
   });
 

@@ -37,6 +37,15 @@ export interface MapPart {
   notes: MapNote[];
 }
 
+/**
+ * A stretch of time the sustain pedal is held down. Half pedal counts as down
+ * from the middle of its travel (64 of 127), like most pianos and synths.
+ */
+export interface PedalSpan {
+  tick: number;
+  durationTicks: number;
+}
+
 export interface TempoPoint {
   tick: number;
   bpm: number;
@@ -98,6 +107,14 @@ export interface KlaviMap {
   audio?: MapAudio;
   /** The effects the notes play through (see tone.ts). Without one the map plays dry. */
   tone?: MapTone;
+  /**
+   * The sustain pedal as it was played (recorded in Studio or read from a
+   * .mid): sorted spans that don't overlap. Only the sound uses it: it's never
+   * judged and doesn't change the notes. Without it nobody recorded a pedal,
+   * and the preview and Studio let each note ring a little instead
+   * (audio/sustain.ts); an empty list is a pedal that was never pressed.
+   */
+  pedal?: PedalSpan[];
 }
 
 /** Smallest keyboard Klavi supports (decided: 49 keys, no octave folding). */

@@ -1,4 +1,4 @@
-/* The audio lane's controls, laid over the canvas, and its file menu. */
+/* The audio lane's controls, laid over the canvas, and its file menu. The pedal lane reuses the .lane-* layout and menu. */
 
 .lane {
   position: absolute;

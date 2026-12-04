@@ -19,6 +19,7 @@ import { ContextBar } from './ContextBar';
 import { EditorToolbar } from './EditorToolbar';
 import { HelpModal } from './HelpModal';
 import { MapDrawer } from './MapDrawer';
+import { PedalLane } from './PedalLane';
 import { setCoverFromFile } from './setCoverFromFile';
 import { TONE_COLORS, TONE_ORDER } from './toneColors';
 import { ToneModal } from './ToneModal';
@@ -154,6 +155,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
         >
           <div className="editor-canvas" ref={hostRef} />
           {editor && <AudioLane editor={editor} />}
+          {editor && <PedalLane editor={editor} />}
           {editor && <ContextBar editor={editor} />}
           <EditorAlert />
           <PianoLoading />

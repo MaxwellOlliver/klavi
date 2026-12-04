@@ -6,6 +6,10 @@ export const KEYS_WIDTH = 64;
 export const RULER_HEIGHT = 26;
 /** The audio track, under the ruler. */
 export const AUDIO_HEIGHT = 78;
+/** The sustain pedal, between the audio track and the notes. */
+export const PEDAL_HEIGHT = 20;
+/** Top of the pedal lane. */
+export const PEDAL_TOP = RULER_HEIGHT + AUDIO_HEIGHT;
 
 export const MIN_PX_PER_MS = 0.008;
 export const MAX_PX_PER_MS = 1.6;
@@ -14,7 +18,7 @@ export const MAX_ROW_HEIGHT = 30;
 /** How far before the song start the view can scroll (count-ins are drawn there). */
 export const LEAD_MS = 600;
 
-export type Region = 'corner' | 'ruler' | 'audio' | 'keys' | 'notes' | 'audio-label';
+export type Region = 'corner' | 'ruler' | 'audio' | 'audio-label' | 'pedal' | 'pedal-label' | 'keys' | 'notes';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -34,7 +38,7 @@ export class Viewport {
   scrollY = 0;
 
   get notesTop(): number {
-    return RULER_HEIGHT + AUDIO_HEIGHT;
+    return PEDAL_TOP + PEDAL_HEIGHT;
   }
 
   get notesHeight(): number {
@@ -72,7 +76,8 @@ export class Viewport {
   region(x: number, y: number): Region {
     const left = x < KEYS_WIDTH;
     if (y < RULER_HEIGHT) return left ? 'corner' : 'ruler';
-    if (y < this.notesTop) return left ? 'audio-label' : 'audio';
+    if (y < PEDAL_TOP) return left ? 'audio-label' : 'audio';
+    if (y < this.notesTop) return left ? 'pedal-label' : 'pedal';
     return left ? 'keys' : 'notes';
   }
 

@@ -1,3 +1,4 @@
+import { parsePedal } from './pedal';
 import { parseTone } from './tone';
 import { computeRange, type KlaviMap, type MapAudio, type MapPart } from './types';
 
@@ -59,6 +60,10 @@ export function parseKlaviMap(json: unknown): KlaviMap {
   const tone = parseTone(json.tone);
   if (tone) map.tone = tone;
   else delete map.tone;
+  // The pedal keeps its valid spans; anything that isn't a list of them means none was recorded.
+  const pedal = parsePedal(json.pedal);
+  if (pedal) map.pedal = pedal;
+  else delete map.pedal;
   // A cover that isn't a usable image is left out rather than failing the whole map.
   if (meta.cover !== undefined && !isCoverImage(meta.cover)) {
     const { cover: _dropped, ...rest } = map.meta;

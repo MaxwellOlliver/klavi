@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { bachPreludeDemo } from '../map/demo';
 import {
   addNotes,
+  clearPedal,
   clipDurationMs,
   clipEndMs,
   docFromMap,
@@ -11,6 +12,7 @@ import {
   moveNotes,
   partForHand,
   quantizeNotes,
+  recordPedal,
   resizeNotes,
   setAudioSource,
   setCover,
@@ -184,5 +186,35 @@ describe('cover image', () => {
     expect(setCover(doc, cover)).toBe(doc);
     const none = emptyDoc();
     expect(setCover(none, null)).toBe(none);
+  });
+});
+
+describe('sustain pedal', () => {
+  const span = (tick: number, durationTicks: number) => ({ tick, durationTicks });
+
+  it('has none until one is recorded, and keeps it through the map', () => {
+    const doc = emptyDoc();
+    expect(doc.pedal).toBeUndefined();
+    expect(mapFromDoc(doc)).not.toHaveProperty('pedal');
+    const recorded = recordPedal(doc, 0, 1920, [span(0, 960)]);
+    expect(mapFromDoc(recorded).pedal).toEqual([span(0, 960)]);
+    expect(docFromMap(mapFromDoc(recorded)).pedal).toEqual([span(0, 960)]);
+  });
+
+  it('replaces only the recorded stretch', () => {
+    const doc = recordPedal(emptyDoc(), 0, 3840, [span(0, 960), span(1920, 960)]);
+    expect(recordPedal(doc, 960, 2400, [span(1000, 100)]).pedal).toEqual([span(0, 960), span(1000, 100), span(2400, 480)]);
+  });
+
+  it('clears back to no recorded pedal', () => {
+    const doc = recordPedal(emptyDoc(), 0, 960, [span(0, 480)]);
+    expect('pedal' in clearPedal(doc)).toBe(false);
+    const none = emptyDoc();
+    expect(clearPedal(none)).toBe(none);
+  });
+
+  it('keeps the pedal on its beats when the tempo changes', () => {
+    const doc = recordPedal(emptyDoc(), 0, 1920, [span(480, 960)]);
+    expect(setTempo(doc, 90).pedal).toEqual([span(480, 960)]);
   });
 });

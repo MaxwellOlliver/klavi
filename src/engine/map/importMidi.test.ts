@@ -53,6 +53,35 @@ describe('importMidi', () => {
     expect(rightOnly.accompaniment.map((n) => n.note).sort()).toEqual([40, 60]);
   });
 
+  it('reads the sustain pedal from the piano tracks, half pedal counting from 64', () => {
+    const data = file((midi) => {
+      const t = midi.addTrack();
+      t.addNote({ midi: 60, ticks: 0, durationTicks: 1920 });
+      t.addCC({ number: 64, ticks: 0, value: 1 });
+      t.addCC({ number: 64, ticks: 480, value: 0 });
+      t.addCC({ number: 64, ticks: 960, value: 70 / 127 });
+      t.addCC({ number: 64, ticks: 1200, value: 90 / 127 }); // still down
+      t.addCC({ number: 64, ticks: 1440, value: 40 / 127 });
+      t.addCC({ number: 64, ticks: 1680, value: 1 }); // held to the end
+      const strings = midi.addTrack();
+      strings.instrument.number = 48;
+      strings.addNote({ midi: 72, ticks: 0, durationTicks: 480 });
+      strings.addCC({ number: 64, ticks: 100, value: 1 }); // not the piano's pedal
+    });
+    expect(importMidi(data, 'x.mid').pedal).toEqual([
+      { tick: 0, durationTicks: 480 },
+      { tick: 960, durationTicks: 480 },
+      { tick: 1680, durationTicks: 240 },
+    ]);
+  });
+
+  it('leaves the pedal out when the file never touches it', () => {
+    const data = file((midi) => {
+      midi.addTrack().addNote({ midi: 60, ticks: 0, durationTicks: 480 });
+    });
+    expect(importMidi(data, 'x.mid')).not.toHaveProperty('pedal');
+  });
+
   it('rejects files without notes', () => {
     expect(() => importMidi(file(() => {}), 'empty.mid')).toThrow(/no playable notes/);
   });

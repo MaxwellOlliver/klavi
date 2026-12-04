@@ -1,8 +1,8 @@
 import type { AudioStatus, EditorPrefs, EditorStore, TransportState } from '../../state/editorStore';
 import type { KlaviStore } from '../../state/store';
 import { AccompanimentScheduler, type TimedNote } from '../audio/AccompanimentScheduler';
-import { withAutoPedal } from '../audio/autoPedal';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from '../audio/AudioEngine';
+import { withMapPedal } from '../audio/sustain';
 import { switchSound } from '../audio/switchSound';
 import { TransportClock } from '../clock/TransportClock';
 import { isTyping, KeyboardInput } from '../input/keyboardInput';
@@ -10,10 +10,11 @@ import { MidiInput, type MidiDeviceInfo } from '../input/midiInput';
 import type { InputEvent } from '../input/types';
 import { importMidi } from '../map/importMidi';
 import { PACKAGE_FILE, unpackKlavi } from '../map/klaviPackage';
+import { pedalToMs } from '../map/pedal';
 import { TempoMap } from '../map/tempo';
 import type { SoundId } from '../audio/sounds';
 import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
-import type { Hand, KlaviMap, MeterPoint, TempoPoint } from '../map/types';
+import type { Hand, KlaviMap, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './AudioSource';
@@ -21,6 +22,7 @@ import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
   bpmOf,
+  clearPedal,
   clipAt,
   clipById,
   deleteClip,
@@ -35,6 +37,7 @@ import {
   partOf,
   pasteNotes,
   quantizeNotes,
+  recordPedal,
   relinkAudio,
   removeAudio,
   resizeNotes,
@@ -80,6 +83,13 @@ interface Recording {
   take: TakeNote[];
   /** Take notes whose key is still down, by pitch. */
   open: Map<number, TakeNote>;
+  /** What the take plays on the sustain pedal. */
+  pedal: { fromTick: number; spans: PedalSpan[]; downTick: number | null };
+  /**
+   * Whether the take used the pedal. Only then does it replace the pedal it
+   * plays over, so a take on a keyboard without one leaves the pedal alone.
+   */
+  pedalUsed: boolean;
 }
 
 export type PositionListener = (ms: number, bar: number, beat: number) => void;
@@ -144,6 +154,8 @@ export class Editor {
   private gesture: Gesture | null = null;
   private hoverNote: number | null = null;
   private readonly pressed = new Set<number>();
+  /** The sustain pedal, as the last event left it (a take starting with it down records that). */
+  private pedalDown = false;
   private readonly tapper = new TapTempo();
   private readonly midi: MidiInput;
   private readonly keyboard: KeyboardInput;
@@ -171,6 +183,7 @@ export class Editor {
       selected: this.selected,
       selectedClipId: null,
       take: [],
+      takePedal: null,
       nowTick: 0,
       playheadMs: 0,
       startMs: 0,
@@ -317,6 +330,13 @@ export class Editor {
     this.commit(removeAudio(this.history.present));
   }
 
+  /** Forget the recorded pedal (one undo step): playback goes back to ringing notes by itself. */
+  clearPedal(): void {
+    const doc = this.history.present;
+    const next = clearPedal(doc);
+    if (next !== doc) this.commit(next);
+  }
+
   // ── Transport ──────────────────────────────────────────────────────
 
   /** Space: play from the start marker, or stop (the play cursor goes back to the start marker). */
@@ -425,7 +445,9 @@ export class Editor {
     if (this.clock) this.stop();
     const fromMs = this.startMs;
     const countInMs = this.prefs.countIn ? this.barLengthBefore(fromMs) : 0;
-    this.recording = { fromMs, take: [], open: new Map() };
+    const fromTick = Math.max(0, Math.round(this.tempo.msToTick(fromMs)));
+    const down = this.pedalDown;
+    this.recording = { fromMs, take: [], open: new Map(), pedal: { fromTick, spans: [], downTick: down ? fromTick : null }, pedalUsed: down };
     await this.play(fromMs - countInMs);
   }
 
@@ -725,6 +747,8 @@ export class Editor {
         break;
       case 'sustain':
         audio?.setSustain(event.down);
+        this.pedalDown = event.down;
+        this.recordSustain(event.down, event.perfMs);
         break;
     }
     this.requestDraw();
@@ -751,6 +775,21 @@ export class Editor {
     this.closeTakeNote(recording, note, Math.round(this.tempo.msToTick(ms)));
   }
 
+  private recordSustain(down: boolean, perfMs: number): void {
+    const { recording, clock } = this;
+    if (!recording) return;
+    const pedal = recording.pedal;
+    // Pressed or let go before playback starts (the piano still loading) or during the count-in: the take starts with the pedal that way.
+    const ms = clock ? clock.fromPerfTime(perfMs) - this.klavi.getState().settings.inputOffsetMs : null;
+    const tick = ms === null ? pedal.fromTick : Math.max(pedal.fromTick, Math.round(this.tempo.msToTick(ms)));
+    recording.pedalUsed = true;
+    if (down && pedal.downTick === null) pedal.downTick = tick;
+    else if (!down && pedal.downTick !== null) {
+      if (tick > pedal.downTick) pedal.spans.push({ tick: pedal.downTick, durationTicks: tick - pedal.downTick });
+      pedal.downTick = null;
+    }
+  }
+
   private closeTakeNote(recording: Recording, note: number, tick: number): void {
     const open = recording.open.get(note);
     if (!open) return;
@@ -758,21 +797,33 @@ export class Editor {
     recording.open.delete(note);
   }
 
-  /** Stop recording at song time `ms`: close held notes and add the take as one undoable step, selected. */
+  /**
+   * Stop recording at song time `ms`: close held notes and add the take as one
+   * undoable step, its notes selected. If the take used the pedal, what it
+   * played replaces the pedal from the take's start to here, in the same step.
+   */
   private finishRecording(ms: number): void {
     const recording = this.recording;
     this.recording = null;
     if (!recording) return;
     const endTick = Math.round(this.tempo.msToTick(ms));
     for (const note of [...recording.open.keys()]) this.closeTakeNote(recording, note, endTick);
-    if (recording.take.length === 0) return;
-    const { doc, ids } = addNotes(
-      this.history.present,
-      recording.take.map((n) => ({ tick: n.tick, note: n.note, durationTicks: (n.endTick ?? n.tick + 1) - n.tick, velocity: n.velocity, partId: n.partId })),
-    );
-    this.selected = new Set(ids);
-    this.selectedClipId = null;
-    this.commit(doc);
+    let doc = this.history.present;
+    if (recording.take.length > 0) {
+      const added = addNotes(
+        doc,
+        recording.take.map((n) => ({ tick: n.tick, note: n.note, durationTicks: (n.endTick ?? n.tick + 1) - n.tick, velocity: n.velocity, partId: n.partId })),
+      );
+      doc = added.doc;
+      this.selected = new Set(added.ids);
+      this.selectedClipId = null;
+    }
+    const { fromTick, spans, downTick } = recording.pedal;
+    if (recording.pedalUsed && endTick > fromTick) {
+      const take = downTick === null ? spans : [...spans, { tick: downTick, durationTicks: endTick - downTick }];
+      doc = recordPedal(doc, fromTick, endTick, take);
+    }
+    if (doc !== this.history.present) this.commit(doc);
   }
 
   private onStretched(source: AudioSource, error?: string): void {
@@ -1267,7 +1318,7 @@ export class Editor {
     }
     const clock = this.clock;
     if (!clock || !prev) return;
-    if (prev.notes !== doc.notes || prev.tempo !== doc.tempo) this.scheduler?.replaceNotes(this.timedNotes());
+    if (prev.notes !== doc.notes || prev.tempo !== doc.tempo || prev.pedal !== doc.pedal) this.scheduler?.replaceNotes(this.timedNotes());
     if (prev.tempo !== doc.tempo || prev.meters !== doc.meters) this.metronome?.resync();
     if (prev.audio !== doc.audio) {
       const sameClips = prev.audio?.clips === doc.audio?.clips && prev.audio?.sourceId === doc.audio?.sourceId;
@@ -1345,6 +1396,7 @@ export class Editor {
     s.selected = this.selected;
     s.selectedClipId = this.selectedClipId;
     s.take = this.recording?.take ?? [];
+    s.takePedal = this.recording?.pedalUsed ? this.recording.pedal : null;
     s.nowTick = this.tempo.msToTick(this.playheadMs);
     s.playheadMs = this.playheadMs;
     s.startMs = this.startMs;
@@ -1382,14 +1434,16 @@ export class Editor {
     for (const id of [...this.sources.keys()].slice(0, -2)) if (id !== keep && id !== current) this.sources.delete(id);
   }
 
-  /** The notes playback plays, ringing as if the pedal were down (maps don't keep the pedal). */
+  /** The notes playback plays, through the recorded pedal, or ringing as if it were down when there's none. */
   private timedNotes(): TimedNote[] {
     if (!this.prefs.hearNotes) return [];
-    return withAutoPedal(
-      this.history.present.notes.map((n) => {
+    const doc = this.history.present;
+    return withMapPedal(
+      doc.notes.map((n) => {
         const timeMs = this.tempo.tickToMs(n.tick);
         return { timeMs, durationMs: this.tempo.tickToMs(n.tick + n.durationTicks) - timeMs, note: n.note, velocity: n.velocity };
       }),
+      doc.pedal ? pedalToMs(doc.pedal, this.tempo) : null,
     );
   }
 

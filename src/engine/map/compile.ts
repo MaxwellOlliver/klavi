@@ -1,4 +1,5 @@
 import type { KeyRange } from '../range/keyRange';
+import { pedalToMs, type PedalMs } from './pedal';
 import { TempoMap } from './tempo';
 import type { Hand, KlaviMap, PartRole } from './types';
 
@@ -41,6 +42,8 @@ export interface CompiledChart {
   /** Longest single note, used by the renderer to bound its visible-window search. */
   maxNoteMs: number;
   tempo: TempoMap;
+  /** The map's recorded sustain pedal in song ms, or null if it has none. Only the sound uses it. */
+  pedal: PedalMs[] | null;
 }
 
 /** Notes starting this close together count as one chord (for wait mode). */
@@ -120,5 +123,6 @@ export function compileMap(
     durationMs,
     maxNoteMs,
     tempo,
+    pedal: map.pedal ? pedalToMs(map.pedal, tempo) : null,
   };
 }

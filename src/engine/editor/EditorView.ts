@@ -1,10 +1,11 @@
 import type { TransportState } from '../../state/editorStore';
 import type { TempoMap } from '../map/tempo';
+import type { PedalSpan } from '../map/types';
 import { isBlackKey, PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import type { AudioSource } from './AudioSource';
 import { clipEndMs, type AudioClip, type EditorDoc, type EditorNote } from './doc';
 import type { GridLineKind, MeterGrid } from './grid';
-import { AUDIO_HEIGHT, KEYS_WIDTH, RULER_HEIGHT, Viewport } from './viewport';
+import { AUDIO_HEIGHT, KEYS_WIDTH, PEDAL_HEIGHT, PEDAL_TOP, RULER_HEIGHT, Viewport } from './viewport';
 import { peakBetween } from './waveform';
 
 /** A note being recorded; endTick is null while the key is still down. */
@@ -16,6 +17,18 @@ export interface TakeNote {
   partId: string;
 }
 
+/**
+ * The pedal a take is recording, once the take has used it: from fromTick to
+ * the play cursor it stands in for the doc's pedal, which it will replace.
+ */
+export interface TakePedal {
+  fromTick: number;
+  /** Presses already let go. */
+  spans: readonly PedalSpan[];
+  /** Where the press still held began, or null if the pedal is up. */
+  downTick: number | null;
+}
+
 export interface ViewState {
   doc: EditorDoc;
   tempo: TempoMap;
@@ -25,6 +38,7 @@ export interface ViewState {
   selected: ReadonlySet<number>;
   selectedClipId: number | null;
   take: readonly TakeNote[];
+  takePedal: TakePedal | null;
   /** Where held take notes currently end. */
   nowTick: number;
   /** Play cursor: the current time (drawn only while playing). */
@@ -86,6 +100,8 @@ const C = {
   noHand: '#8b5cff',
   other: '#5a5a7a',
   take: '#ff5470',
+  pedal: 'rgba(185, 164, 255, 0.3)',
+  pedalEdge: '#b9a4ff',
   noteEdge: 'rgba(255, 255, 255, 0.4)',
   noteText: '#05050c',
   marqueeFill: 'rgba(139, 92, 255, 0.12)',
@@ -191,6 +207,7 @@ export class EditorView {
     this.drawTake(s);
     this.drawAudio(s, from, to);
     this.drawAudioBeats(s, t0, t1);
+    this.drawPedal(s, t0, t1);
     this.drawRuler(s, t0, t1);
     this.drawKeys(s);
     this.drawCursors(s);
@@ -409,6 +426,58 @@ export class EditorView {
       ctx.fillRect(Math.round(vp.xOf(s.tempo.tickToMs(tick))), RULER_HEIGHT, 1, AUDIO_HEIGHT - 1);
     });
     ctx.restore();
+  }
+
+  /** The sustain pedal's presses (the app lays the lane's label and menu over its left end). */
+  private drawPedal(s: ViewState, t0: number, t1: number): void {
+    const { ctx, vp } = this;
+    const top = PEDAL_TOP;
+    const h = PEDAL_HEIGHT - 1;
+    const w = vp.width - KEYS_WIDTH;
+    ctx.fillStyle = C.audioBg;
+    ctx.fillRect(KEYS_WIDTH, top, w, h);
+    ctx.fillStyle = C.ruler;
+    ctx.fillRect(0, top, KEYS_WIDTH, h);
+    ctx.fillStyle = C.rulerLine;
+    ctx.fillRect(0, top + h, vp.width, 1);
+    this.clipTo(KEYS_WIDTH, top, w, h);
+
+    const take = s.takePedal;
+    const takeEnd = take ? Math.max(take.fromTick, s.nowTick) : 0;
+    for (const span of s.doc.pedal ?? []) {
+      if (span.tick > t1) break;
+      if (span.tick + span.durationTicks >= t0) this.drawPress(s, span.tick, span.tick + span.durationTicks, C.pedal, C.pedalEdge);
+    }
+    if (take && takeEnd > take.fromTick) {
+      // The take replaces the pedal it plays over: blank that stretch and show the take's presses instead.
+      const x0 = vp.xOf(s.tempo.tickToMs(take.fromTick));
+      ctx.fillStyle = C.audioBg;
+      ctx.fillRect(x0, top, vp.xOf(s.tempo.tickToMs(takeEnd)) - x0, h);
+      ctx.globalAlpha = 0.8;
+      for (const span of take.spans) this.drawPress(s, span.tick, span.tick + span.durationTicks, C.take, C.take);
+      ctx.globalAlpha = 1;
+      if (take.downTick !== null) this.drawPress(s, take.downTick, Math.max(take.downTick + 1, s.nowTick), C.take, C.take);
+    }
+
+    s.grid.forEachLine(t0, t1, 0, (tick, kind) => {
+      if (kind !== 'bar') return;
+      ctx.fillStyle = C.bar;
+      ctx.fillRect(Math.round(vp.xOf(s.tempo.tickToMs(tick))), top, 1, h);
+    });
+    ctx.restore();
+  }
+
+  /** One press: a bar with a bright edge where the pedal went down, so a quick re-pedal shows. */
+  private drawPress(s: ViewState, fromTick: number, toTick: number, fill: string, edge: string): void {
+    const { ctx, vp } = this;
+    const x0 = vp.xOf(s.tempo.tickToMs(fromTick));
+    const x1 = vp.xOf(s.tempo.tickToMs(toTick));
+    const y = PEDAL_TOP + 5;
+    const h = PEDAL_HEIGHT - 11;
+    ctx.fillStyle = fill;
+    ctx.fillRect(x0, y, Math.max(2, x1 - x0 - 1), h);
+    ctx.fillStyle = edge;
+    ctx.fillRect(x0, y - 2, 2, h + 4);
   }
 
   private drawRuler(s: ViewState, t0: number, t1: number): void {

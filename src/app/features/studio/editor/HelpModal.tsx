@@ -33,6 +33,11 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
           in selected, so <kbd>Q</kbd> snaps them to the grid.
         </p>
         <p className="muted ed-help">
+          <strong>Pedal:</strong> play your MIDI keyboard&apos;s sustain pedal while recording and it&apos;s kept too, in the lane under the audio. The song
+          then sounds the way you pedalled it in Studio, song select and the game; a take that uses the pedal replaces the pedal where it plays. Without a
+          recorded pedal, notes ring a little by themselves. The &middot;&middot;&middot; next to the lane&apos;s label removes it. It never affects scoring.
+        </p>
+        <p className="muted ed-help">
           <strong>Audio:</strong> drop the song on the timeline, or use Load audio in the audio lane. Drag a clip to line its beats up with the grid; drag its
           ends to trim, Alt+drag an end to stretch, and hold Shift to snap to the grid. Split (<kbd>B</kbd>) and delete parts to make a shorter version.
           Click a clip to set its start, speed and trim exactly in the bar at the bottom. The knob and speaker next to the lane&apos;s label set its volume

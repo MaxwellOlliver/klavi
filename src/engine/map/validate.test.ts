@@ -22,6 +22,17 @@ describe('parseKlaviMap', () => {
     expect(isCoverImage(`data:image/png;base64,${'A'.repeat(MAX_COVER_CHARS)}`)).toBe(false);
   });
 
+  it('keeps the valid spans of a recorded pedal, sorted, and drops a pedal that is not a list', () => {
+    const withPedal = (pedal: unknown) => ({ ...bachPreludeDemo(), pedal });
+    expect(parseKlaviMap(withPedal([{ tick: 960, durationTicks: 480 }, { tick: 'x' }, { tick: 0, durationTicks: 240 }])).pedal).toEqual([
+      { tick: 0, durationTicks: 240 },
+      { tick: 960, durationTicks: 480 },
+    ]);
+    expect(parseKlaviMap(withPedal([])).pedal).toEqual([]);
+    expect('pedal' in parseKlaviMap(withPedal('down'))).toBe(false);
+    expect('pedal' in parseKlaviMap(bachPreludeDemo())).toBe(false);
+  });
+
   it('rejects things that are not maps, with a readable reason', () => {
     expect(() => parseKlaviMap(null)).toThrow('Not a Klavi map');
     expect(() => parseKlaviMap({ ...bachPreludeDemo(), formatVersion: 2 })).toThrow('format 2');
