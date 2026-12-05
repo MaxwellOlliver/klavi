@@ -6,6 +6,11 @@
 
 export type SoundId =
   | 'grand'
+  | 'steinway'
+  | 'kawai'
+  | 'kawailegacy'
+  | 'knightupright'
+  | 'yamahaupright'
   | 'bright'
   | 'honkytonk'
   | 'tine'
@@ -26,7 +31,13 @@ export type SoundSource =
   /** smplr ElectricPiano: SFZ sample sets of vintage electric pianos. */
   | { kind: 'electric'; instrument: 'CP80' | 'PianetT' | 'WurlitzerEP200' | 'TX81Z' }
   /** smplr Soundfont: General MIDI instruments (MusyngKite). */
-  | { kind: 'soundfont'; instrument: string };
+  | { kind: 'soundfont'; instrument: string }
+  /**
+   * A Versilian Community Sample Library piano (CC0), read by vcslPiano.ts;
+   * `instrument` is its SFZ path. `gainDb` brings it to the grand's loudness
+   * (measured at C2, C4 and C6, soft to hard), so switching sounds keeps the level.
+   */
+  | { kind: 'versilian'; instrument: string; gainDb: number };
 
 export interface SoundInfo {
   id: SoundId;
@@ -39,6 +50,11 @@ export interface SoundInfo {
 
 export const SOUNDS: readonly SoundInfo[] = [
   { id: 'grand', name: 'Grand piano', group: 'Acoustic pianos', description: 'Concert grand, sampled at many velocities.', source: { kind: 'grand' } },
+  { id: 'steinway', name: 'Steinway B grand', group: 'Acoustic pianos', description: 'Steinway Model B grand, recorded close up.', source: { kind: 'versilian', instrument: 'Chordophones/Zithers/Grand Piano, Steinway B', gainDb: 6.5 } },
+  { id: 'kawai', name: 'Kawai grand', group: 'Acoustic pianos', description: 'Kawai grand with six velocity layers, from soft to hard.', source: { kind: 'versilian', instrument: 'Chordophones/Zithers/Grand Piano, Kawai', gainDb: 9 } },
+  { id: 'kawailegacy', name: 'Kawai grand (older set)', group: 'Acoustic pianos', description: 'An earlier, smaller recording of the Kawai. Loads faster.', source: { kind: 'versilian', instrument: 'Chordophones/Zithers/Grand Piano, Kawai - Legacy', gainDb: 7.5 } },
+  { id: 'knightupright', name: 'Knight upright', group: 'Acoustic pianos', description: 'Small upright piano, closer and boxier than a grand.', source: { kind: 'versilian', instrument: 'Chordophones/Zithers/Upright Piano, Knight', gainDb: 1.5 } },
+  { id: 'yamahaupright', name: 'Yamaha upright', group: 'Acoustic pianos', description: 'Upright piano whose repeated notes alternate between two takes.', source: { kind: 'versilian', instrument: 'Chordophones/Zithers/Upright Piano, Yamaha', gainDb: 7 } },
   { id: 'bright', name: 'Bright piano', group: 'Acoustic pianos', description: 'A brighter acoustic piano that cuts through.', source: { kind: 'soundfont', instrument: 'bright_acoustic_piano' } },
   { id: 'honkytonk', name: 'Honky-tonk piano', group: 'Acoustic pianos', description: 'Slightly detuned saloon upright.', source: { kind: 'soundfont', instrument: 'honkytonk_piano' } },
   { id: 'tine', name: 'Tine electric piano', group: 'Electric pianos', description: 'Mellow, bell-like Rhodes-style electric piano.', source: { kind: 'soundfont', instrument: 'electric_piano_1' } },

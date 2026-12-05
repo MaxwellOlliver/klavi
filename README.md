@@ -48,7 +48,8 @@ src/
       TransportClock.ts   virtual transport: pause, seek, rate, wait-mode barrier
     audio/
       AudioEngine.ts      AudioContext + the chosen instrument (smplr), live notes, sustain pedal
-      sounds.ts           sound catalog: grand, electric pianos, harpsichord, clavinet, organ…
+      sounds.ts           sound catalog: grands, uprights, electric pianos, harpsichord, clavinet, organ…
+      vcslPiano.ts        reads the Versilian pianos' SFZ files into smplr presets
       AccompanimentScheduler.ts  lookahead scheduler, never past the wait barrier
     input/
       midiInput.ts        Web MIDI, judged on event.timeStamp
