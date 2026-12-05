@@ -18,6 +18,7 @@ import {
   recordPedal,
   resizeNotes,
   setAudioSource,
+  setColors,
   setCover,
   setPressEdge,
   setTempo,
@@ -190,6 +191,22 @@ describe('cover image', () => {
     expect(setCover(doc, cover)).toBe(doc);
     const none = emptyDoc();
     expect(setCover(none, null)).toBe(none);
+  });
+});
+
+describe('map colours', () => {
+  it('sets, keeps through the map and removes them', () => {
+    const doc = setColors(emptyDoc(), ['#22e8ff', '#ff2bd6']);
+    expect(mapFromDoc(doc).meta.colors).toEqual(['#22e8ff', '#ff2bd6']);
+    expect(docFromMap(mapFromDoc(doc)).meta.colors).toEqual(['#22e8ff', '#ff2bd6']);
+    expect('colors' in setColors(doc, null).meta).toBe(false);
+  });
+
+  it('returns the same doc when nothing changes', () => {
+    const doc = setColors(emptyDoc(), ['#22e8ff', '#ff2bd6']);
+    expect(setColors(doc, ['#22e8ff', '#ff2bd6'])).toBe(doc);
+    const none = emptyDoc();
+    expect(setColors(none, null)).toBe(none);
   });
 });
 

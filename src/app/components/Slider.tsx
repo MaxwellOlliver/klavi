@@ -13,10 +13,12 @@ export function Slider(props: {
   step: number;
   format: (v: number) => string;
   onChange: (v: number) => void;
+  /** Extra class on the root, to restyle the track (the map colour sliders draw a rainbow). */
+  className?: string;
 }) {
   return (
     <BaseSlider.Root
-      className="field slider"
+      className={props.className ? `field slider ${props.className}` : 'field slider'}
       value={props.value}
       min={props.min}
       max={props.max}

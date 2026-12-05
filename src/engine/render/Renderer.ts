@@ -1,9 +1,11 @@
 import { Application, CanvasSource, Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
 import type { CompiledChart, PlayNote } from '../map/compile';
 import type { JudgeEvent, Judgment, JudgeStats } from '../judge/Judge';
+import type { MapColors } from '../map/types';
 import type { KeyRange } from '../range/keyRange';
 import { displayRange, keyboardDisplayRange, layoutKeyboard, type KeyboardLayout } from './keyboardLayout';
 import { POPUP_LIFE_MS, pickLevel, popupPose, type PopupPose, type PopupSlot } from './judgmentPopup';
+import { DEFAULT_HAND_COLORS, handColors, hexNumber, rimColor, type HandColors } from './noteColors';
 
 export interface FrameState {
   nowMs: number;
@@ -163,6 +165,8 @@ export class Renderer {
   private readonly sounding = new Set<number>();
   /** Colour of the hand whose note each held key just hit; cleared when the key is let go. */
   private readonly keyColor = new Map<number, number>();
+  /** The hands' colours: the song's own (map.meta.colors) or Klavi's cyan and pink. */
+  private handFills: HandColors = { ...DEFAULT_HAND_COLORS };
 
   private readonly labelTextures: Record<Judgment, Texture>;
   private readonly popups: Popup[] = [];
@@ -339,6 +343,31 @@ export class Renderer {
   }
 
   /**
+   * Colour the hands' falling notes (and the keys they light) in the song's
+   * colours, map.meta.colors: the first for the right hand, the second for
+   * the left; null for cyan and pink. The two note textures are baked again
+   * only when the colours change.
+   */
+  setNoteColors(colors: MapColors | null): void {
+    const fills = handColors(colors);
+    if (fills.right === this.handFills.right && fills.left === this.handFills.left) return;
+    this.handFills = fills;
+    const old = [this.noteTextures.right, this.noteTextures.left];
+    this.noteTextures.right = noteTexture({ fill: fills.right, rim: rimColor(fills.right), glow: 0.8 });
+    this.noteTextures.left = noteTexture({ fill: fills.left, rim: rimColor(fills.left), glow: 0.8 });
+    // Pooled sprites still pointing at the old textures move off them before they go.
+    for (const sprite of this.pool) if (old.includes(sprite.texture)) sprite.texture = this.noteTextures.right;
+    for (const texture of old) texture.destroy(true);
+    this.keyColor.clear();
+  }
+
+  private handColor(note: PlayNote | undefined): number {
+    if (note?.hand === 'L') return hexNumber(this.handFills.left);
+    if (note?.hand === 'R') return hexNumber(this.handFills.right);
+    return COLORS.noHand;
+  }
+
+  /**
    * Show the song's cover (map.meta.cover, a data URL) dimmed behind the
    * notes, or nothing with null. The picture is decoded and baked once; the
    * same cover again is a no-op.
@@ -401,7 +430,7 @@ export class Renderer {
   flashJudgment(event: JudgeEvent): void {
     const key = this.layout?.keys.get(event.note);
     if (!key) return;
-    if (event.judgment !== 'miss') this.keyColor.set(event.note, handColor(this.chart?.player[event.playerIndex]));
+    if (event.judgment !== 'miss') this.keyColor.set(event.note, this.handColor(this.chart?.player[event.playerIndex]));
     const now = performance.now();
     const texture = this.labelTextures[event.judgment];
     const scale = this.labelScale;
@@ -806,7 +835,6 @@ export class Renderer {
   }
 }
 
-const handColor = (note: PlayNote | undefined): number => (note?.hand === 'L' ? COLORS.left : note?.hand === 'R' ? COLORS.right : COLORS.noHand);
 
 /**
  * Waits (briefly) for the fonts the canvas text uses. Text drawn before its

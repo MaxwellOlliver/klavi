@@ -4,6 +4,7 @@ import {
   type Hand,
   type KlaviMap,
   type MapAudioClip,
+  type MapColors,
   type MapNote,
   type MapPart,
   type MeterPoint,
@@ -431,6 +432,13 @@ export function clearPedal(doc: EditorDoc): EditorDoc {
   if (!doc.pedal) return doc;
   const { pedal: _cleared, ...rest } = doc;
   return rest;
+}
+
+/** Set the map's colours (its tile without a cover), or go back to a hue from its id with null. */
+export function setColors(doc: EditorDoc, colors: MapColors | null): EditorDoc {
+  const { colors: current, ...meta } = doc.meta;
+  if (current?.[0] === colors?.[0] && current?.[1] === colors?.[1]) return doc;
+  return { ...doc, meta: colors === null ? meta : { ...meta, colors } };
 }
 
 // ── Audio ─────────────────────────────────────────────────────────────

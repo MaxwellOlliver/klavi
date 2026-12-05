@@ -14,7 +14,7 @@ import { pedalToMs } from '../map/pedal';
 import { TempoMap } from '../map/tempo';
 import type { SoundId } from '../audio/sounds';
 import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
-import type { Hand, KlaviMap, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
+import type { Hand, KlaviMap, MapColors, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './AudioSource';
@@ -47,6 +47,7 @@ import {
   setAudioMix,
   setAudioSource,
   setClipIn,
+  setColors,
   setCover,
   setClipOut,
   setClipRate,
@@ -287,11 +288,12 @@ export class Editor {
     }
   }
 
-  /** A file opened over this map keeps the map's cover and tone unless it brings its own (a .mid never has either). */
+  /** A file opened over this map keeps the map's cover, colours and tone unless it brings its own (a .mid never has any). */
   private keepingLook(map: KlaviMap): KlaviMap {
     const { meta, tone } = this.history.present;
     let kept = map;
     if (meta.cover && !kept.meta.cover) kept = { ...kept, meta: { ...kept.meta, cover: meta.cover } };
+    if (meta.colors && !kept.meta.colors) kept = { ...kept, meta: { ...kept.meta, colors: meta.colors } };
     if (tone && !kept.tone) kept = { ...kept, tone };
     return kept;
   }
@@ -591,6 +593,16 @@ export class Editor {
     const doc = this.history.present;
     const next = setCover(doc, cover);
     if (next !== doc) this.commit(next);
+  }
+
+  /**
+   * Set the map's colours, its tile when it has no cover, or null for a hue
+   * from its id. A slider drag passes a `coalesce` key, so it's one undo step.
+   */
+  setColors(colors: MapColors | null, coalesce?: string): void {
+    const doc = this.history.present;
+    const next = setColors(doc, colors);
+    if (next !== doc) this.commit(next, coalesce);
   }
 
   /**

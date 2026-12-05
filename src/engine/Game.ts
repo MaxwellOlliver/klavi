@@ -149,6 +149,7 @@ export class Game {
     this.map = map;
     this.setSongAudio(map.audio && audio?.fileName === map.audio.fileName ? audio : null);
     void this.renderer.setCover(map.meta.cover ?? null); // behind the notes; song select covers it until a run
+    this.renderer.setNoteColors(map.meta.colors ?? null);
     this.syncTone();
     this.syncSound();
     this.prepareChart();

@@ -224,9 +224,10 @@ function EditorHeader(props: {
 function MapButton({ mapId, onClick, disabled }: { mapId: string; onClick: () => void; disabled: boolean }) {
   const title = useEditor((s) => s.doc?.meta.title ?? '');
   const cover = useEditor((s) => s.doc?.meta.cover);
+  const colors = useEditor((s) => s.doc?.meta.colors);
   return (
-    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license and cover">
-      <span className="ed-map-cover" style={{ backgroundImage: tileFor(mapId, cover) }} aria-hidden="true" />
+    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license, cover and colours">
+      <span className="ed-map-cover" style={{ backgroundImage: tileFor(mapId, { cover, colors }) }} aria-hidden="true" />
       <span className="ed-title">{title || 'Untitled'}</span>
       <span className="ed-map-edit" aria-hidden="true">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

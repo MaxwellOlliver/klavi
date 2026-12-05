@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { docFromMap, mapFromDoc, setAudioSource } from '../editor/doc';
 import { bachPreludeDemo } from './demo';
-import { isCoverImage, MAX_COVER_CHARS, parseKlaviMap } from './validate';
+import { isCoverImage, isMapColors, MAX_COVER_CHARS, parseKlaviMap } from './validate';
 
 describe('parseKlaviMap', () => {
   it('accepts a map exported by the editor, audio track included', () => {
@@ -31,6 +31,15 @@ describe('parseKlaviMap', () => {
     expect(parseKlaviMap(withPedal([])).pedal).toEqual([]);
     expect('pedal' in parseKlaviMap(withPedal('down'))).toBe(false);
     expect('pedal' in parseKlaviMap(bachPreludeDemo())).toBe(false);
+  });
+
+  it('keeps two hex colours, lowercased, and drops anything else in their place', () => {
+    const withColors = (value: unknown) => ({ ...bachPreludeDemo(), meta: { ...bachPreludeDemo().meta, colors: value } });
+    expect(parseKlaviMap(withColors(['#22E8FF', '#ff2bd6'])).meta.colors).toEqual(['#22e8ff', '#ff2bd6']);
+    for (const bad of [['#22e8ff'], ['#22e8ff', '#ff2bd6', '#000000'], ['red', 'blue'], ['#22e8ff', '#fff'], ['#22e8ff', '#ff2bd6); background: url(x)'], '#22e8ff', 7]) {
+      expect('colors' in parseKlaviMap(withColors(bad)).meta).toBe(false);
+      expect(isMapColors(bad)).toBe(false);
+    }
   });
 
   it('rejects things that are not maps, with a readable reason', () => {

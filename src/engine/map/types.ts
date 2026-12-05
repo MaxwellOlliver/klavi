@@ -11,6 +11,8 @@ import type { MapTone } from './tone';
 export type Hand = 'L' | 'R';
 export type PartRole = 'player' | 'accompaniment';
 export type MapLicense = 'public-domain' | 'cc-by' | 'cc-by-sa' | 'original' | 'unknown';
+/** The map's colours, `#rrggbb`: its tile is a gradient from the first to the second when it has no cover. */
+export type MapColors = readonly [from: string, to: string];
 
 export interface InstrumentRef {
   kind: 'sampled-piano' | 'soundfont';
@@ -95,6 +97,12 @@ export interface KlaviMap {
      * uploads), so it lives in the map and travels with it everywhere.
      */
     cover?: string;
+    /**
+     * The song's colours, for its tile when it has no cover (see isMapColors).
+     * Without them the tile takes a hue from the song's id, which changes
+     * between copies of the map; these travel with it.
+     */
+    colors?: MapColors;
   };
   /** Ticks per quarter note. */
   ppq: number;

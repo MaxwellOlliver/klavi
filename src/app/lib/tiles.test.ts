@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editedLabel, hueFor } from './tiles';
+import { colorsFor, editedLabel, hueFor, tileFor } from './tiles';
 
 const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
 const MIN = 60_000;
@@ -32,5 +32,16 @@ describe('hueFor', () => {
       expect(hue).toBeGreaterThanOrEqual(160);
       expect(hue).toBeLessThan(350);
     }
+  });
+});
+
+describe('tileFor', () => {
+  it('shows the cover, else a gradient in the map colours, else one in a hue from the id', () => {
+    const cover = 'data:image/png;base64,AAAA';
+    expect(tileFor('a', { cover, colors: ['#22e8ff', '#ff2bd6'] })).toBe(`url("${cover}")`);
+    expect(tileFor('a', { colors: ['#22e8ff', '#ff2bd6'] })).toBe('linear-gradient(135deg, #22e8ff, #ff2bd6)');
+    const hue = hueFor('a');
+    expect(tileFor('a')).toBe(`linear-gradient(135deg, hsl(${hue} 100% 62%), hsl(${(hue + 50) % 360} 100% 52%))`);
+    expect(colorsFor('a', ['#111111', '#222222'])).toEqual(['#111111', '#222222']);
   });
 });
