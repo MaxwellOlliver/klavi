@@ -6,13 +6,14 @@ import type { SongRecord } from '@/engine/judge/bests';
 import { MODE_NAMES, PLAY_MODES, type PlayMode } from '@/engine/judge/modes';
 import { compileMap, type HandSelection } from '@/engine/map/compile';
 import { mapFingerprint } from '@/engine/map/fingerprint';
-import { estimateDifficulty, type Difficulty } from '@/engine/map/songStats';
-import type { KlaviMap } from '@/engine/map/types';
+import { songDifficulty } from '@/engine/map/songStats';
+import type { Difficulty, KlaviMap } from '@/engine/map/types';
 import { keyCount } from '@/engine/range/keyRange';
 import { recordKey } from '@/state/bests';
 import { addSong, ensureSongAudio, libraryStore, removeSong, selectSong, songAudioFile, type LibrarySong } from '@/state/songLibrary';
 import { updateSettings } from '@/state/store';
 import { Choices } from '@/app/components/Choices';
+import { DifficultyBars } from '@/app/components/DifficultyBars';
 import { SearchIcon, UploadIcon } from '@/app/components/icons';
 import { Kbd } from '@/app/components/Kbd';
 import { Stepper } from '@/app/components/Stepper';
@@ -41,6 +42,8 @@ interface SongStats {
   bpm: number;
   notes: number;
   difficulty: Difficulty;
+  /** The map was given its difficulty (else it's estimated from the chosen part). */
+  difficultySet: boolean;
   /** The instrument the song brings, or null when it plays on the player's sound. */
   sound: SoundId | null;
 }
@@ -357,7 +360,7 @@ function SongDetail({
         <Stat label="Length" value={stats ? formatDuration(stats.durationMs) : '–'} />
         <Stat label="Tempo" value={stats ? `${stats.bpm} bpm` : '–'} />
         <Stat label="Notes" value={stats ? stats.notes.toLocaleString() : '–'} />
-        <div className="stat" title="Estimated from how many notes per second your part has">
+        <div className="stat" title={stats?.difficultySet ? 'Set by the map' : 'Estimated from how many notes per second your part has'}>
           <span className="label-k">Difficulty</span>
           <span className="stat-v">{stats ? <DifficultyBars level={stats.difficulty} /> : '–'}</span>
         </div>
@@ -478,17 +481,6 @@ const Stat = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-function DifficultyBars({ level }: { level: Difficulty }) {
-  const tone = level <= 2 ? 'easy' : level === 3 ? 'medium' : 'hard';
-  return (
-    <span className={`bars bars-${tone}`} aria-label={`Difficulty ${level} of 5`}>
-      {[1, 2, 3, 4, 5].map((i) => (
-        <i key={i} className={i <= level ? 'on' : ''} />
-      ))}
-    </span>
-  );
-}
-
 /** Load a song into the game unless it's already loaded, and again once its recording is decoded. */
 function loadIfNeeded(game: Game, song: LibrarySong): void {
   const recordingArrived = song.audio && game.currentAudio?.buffer !== song.audio.buffer;
@@ -509,7 +501,8 @@ function songStats(songs: LibrarySong[], hands: HandSelection): Map<string, Song
       durationMs: chart.durationMs,
       bpm: Math.round(song.map.tempo[0]?.bpm ?? 120),
       notes: chart.player.length,
-      difficulty: estimateDifficulty(chart),
+      difficulty: songDifficulty(song.map, chart),
+      difficultySet: song.map.meta.difficulty !== undefined,
       sound: song.map.tone?.sound ?? null,
     });
   }

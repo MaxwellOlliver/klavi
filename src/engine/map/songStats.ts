@@ -1,7 +1,5 @@
 import type { CompiledChart } from './compile';
-
-/** Difficulty shown in song select, 1 (easiest) … 5. */
-export type Difficulty = 1 | 2 | 3 | 4 | 5;
+import type { Difficulty, KlaviMap } from './types';
 
 /** Notes per second (of the part the player plays) where each difficulty step starts. */
 const DIFFICULTY_STEPS = [1.5, 2.5, 4, 6] as const;
@@ -19,6 +17,11 @@ export function estimateDifficulty(chart: CompiledChart): Difficulty {
   let level = 1;
   for (const step of DIFFICULTY_STEPS) if (perSecond >= step) level++;
   return level as Difficulty;
+}
+
+/** The difficulty song select shows: the one the map was given, else the estimate for the chosen part. */
+export function songDifficulty(map: KlaviMap, chart: CompiledChart): Difficulty {
+  return map.meta.difficulty ?? estimateDifficulty(chart);
 }
 
 /** Where a song preview starts (song ms): just before the first note, so it doesn't open with silence. */

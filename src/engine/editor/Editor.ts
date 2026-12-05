@@ -14,7 +14,7 @@ import { pedalToMs } from '../map/pedal';
 import { TempoMap } from '../map/tempo';
 import type { SoundId } from '../audio/sounds';
 import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
-import type { Hand, KlaviMap, MapColors, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
+import type { Difficulty, Hand, KlaviMap, MapColors, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './AudioSource';
@@ -49,6 +49,7 @@ import {
   setClipIn,
   setColors,
   setCover,
+  setDifficulty,
   setClipOut,
   setClipRate,
   setMeta,
@@ -592,6 +593,13 @@ export class Editor {
   setCover(cover: string | null): void {
     const doc = this.history.present;
     const next = setCover(doc, cover);
+    if (next !== doc) this.commit(next);
+  }
+
+  /** Set the difficulty song select shows (1–5), or go back to its estimate with null. One undo step. */
+  setDifficulty(difficulty: Difficulty | null): void {
+    const doc = this.history.present;
+    const next = setDifficulty(doc, difficulty);
     if (next !== doc) this.commit(next);
   }
 

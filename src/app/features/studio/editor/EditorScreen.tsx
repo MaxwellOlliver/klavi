@@ -226,7 +226,7 @@ function MapButton({ mapId, onClick, disabled }: { mapId: string; onClick: () =>
   const cover = useEditor((s) => s.doc?.meta.cover);
   const colors = useEditor((s) => s.doc?.meta.colors);
   return (
-    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license, cover and colours">
+    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license, difficulty, cover and colours">
       <span className="ed-map-cover" style={{ backgroundImage: tileFor(mapId, { cover, colors }) }} aria-hidden="true" />
       <span className="ed-title">{title || 'Untitled'}</span>
       <span className="ed-map-edit" aria-hidden="true">

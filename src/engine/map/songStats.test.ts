@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compileMap } from './compile';
-import { estimateDifficulty, previewStartMs } from './songStats';
+import { estimateDifficulty, previewStartMs, songDifficulty } from './songStats';
 import { computeRange, type KlaviMap, type MapPart } from './types';
 
 /** A one-part map at 120 bpm (480 ppq, so 480 ticks = 500 ms) with notes `everyMs` apart. */
@@ -37,6 +37,21 @@ describe('estimateDifficulty', () => {
   it('calls a part with almost no notes the easiest', () => {
     expect(estimateDifficulty(compileMap(steadyMap(1, 500), 'both'))).toBe(1);
     expect(estimateDifficulty(compileMap(steadyMap(10, 500), 'L'))).toBe(1); // the left hand has nothing
+  });
+});
+
+describe('songDifficulty', () => {
+  it('shows the difficulty the map was given, for any hands', () => {
+    const map = steadyMap(160, 125); // estimated 5
+    const rated: KlaviMap = { ...map, meta: { ...map.meta, difficulty: 2 } };
+    expect(songDifficulty(rated, compileMap(rated, 'both'))).toBe(2);
+    expect(songDifficulty(rated, compileMap(rated, 'L'))).toBe(2);
+  });
+
+  it('estimates one for a map without', () => {
+    const map = steadyMap(160, 125);
+    expect(songDifficulty(map, compileMap(map, 'both'))).toBe(5);
+    expect(songDifficulty(map, compileMap(map, 'L'))).toBe(1);
   });
 });
 

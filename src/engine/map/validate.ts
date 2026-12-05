@@ -1,6 +1,6 @@
 import { parsePedal } from './pedal';
 import { parseTone } from './tone';
-import { computeRange, type KlaviMap, type MapAudio, type MapColors, type MapPart } from './types';
+import { computeRange, type Difficulty, type KlaviMap, type MapAudio, type MapColors, type MapPart } from './types';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -26,6 +26,11 @@ const HEX_COLOR = /^#[0-9a-f]{6}$/i;
  */
 export function isMapColors(value: unknown): value is MapColors {
   return Array.isArray(value) && value.length === 2 && value.every((c) => typeof c === 'string' && HEX_COLOR.test(c));
+}
+
+/** A difficulty a map may set: a whole number from 1 to 5. */
+export function isDifficulty(value: unknown): value is Difficulty {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5;
 }
 
 /**
@@ -82,6 +87,11 @@ export function parseKlaviMap(json: unknown): KlaviMap {
   if (meta.colors !== undefined) {
     const { colors, ...rest } = map.meta;
     map.meta = isMapColors(colors) ? { ...rest, colors: [colors[0].toLowerCase(), colors[1].toLowerCase()] } : rest;
+  }
+  // A difficulty that isn't 1 to 5 is left out, and song select estimates one.
+  if (meta.difficulty !== undefined && !isDifficulty(meta.difficulty)) {
+    const { difficulty: _dropped, ...rest } = map.meta;
+    map.meta = rest;
   }
   return map;
 }

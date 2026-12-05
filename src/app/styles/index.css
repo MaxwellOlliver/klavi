@@ -12,6 +12,7 @@
 @import './components/choices.css';
 @import './components/stepper.css';
 @import './components/kbd.css';
+@import './components/difficulty-bars.css';
 @import './components/select.css';
 @import './components/slider.css';
 @import './components/number-field.css';
