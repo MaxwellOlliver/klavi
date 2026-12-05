@@ -1,6 +1,7 @@
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import {
   computeRange,
+  type Difficulty,
   type Hand,
   type KlaviMap,
   type MapAudioClip,
@@ -348,6 +349,13 @@ export function setCover(doc: EditorDoc, cover: string | null): EditorDoc {
   const { cover: current, ...meta } = doc.meta;
   if ((current ?? null) === cover) return doc;
   return { ...doc, meta: cover === null ? meta : { ...meta, cover } };
+}
+
+/** Set the difficulty song select shows (1–5), or go back to its estimate with null. */
+export function setDifficulty(doc: EditorDoc, difficulty: Difficulty | null): EditorDoc {
+  const { difficulty: current, ...meta } = doc.meta;
+  if ((current ?? null) === difficulty) return doc;
+  return { ...doc, meta: difficulty === null ? meta : { ...meta, difficulty } };
 }
 
 // ── Sustain pedal ─────────────────────────────────────────────────────

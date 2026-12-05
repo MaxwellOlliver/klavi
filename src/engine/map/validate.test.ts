@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { docFromMap, mapFromDoc, setAudioSource } from '../editor/doc';
 import { bachPreludeDemo } from './demo';
-import { isCoverImage, isMapColors, MAX_COVER_CHARS, parseKlaviMap } from './validate';
+import { isCoverImage, isDifficulty, isMapColors, MAX_COVER_CHARS, parseKlaviMap } from './validate';
 
 describe('parseKlaviMap', () => {
   it('accepts a map exported by the editor, audio track included', () => {
@@ -40,6 +40,16 @@ describe('parseKlaviMap', () => {
       expect('colors' in parseKlaviMap(withColors(bad)).meta).toBe(false);
       expect(isMapColors(bad)).toBe(false);
     }
+  });
+
+  it('keeps a difficulty from 1 to 5 and drops anything else in its place', () => {
+    const withDifficulty = (value: unknown) => ({ ...bachPreludeDemo(), meta: { ...bachPreludeDemo().meta, difficulty: value } });
+    expect(parseKlaviMap(withDifficulty(1)).meta.difficulty).toBe(1);
+    expect(parseKlaviMap(withDifficulty(5)).meta.difficulty).toBe(5);
+    for (const bad of [0, 6, 2.5, '3', null, Number.NaN]) {
+      expect('difficulty' in parseKlaviMap(withDifficulty(bad)).meta).toBe(false);
+    }
+    expect(isDifficulty(3)).toBe(true);
   });
 
   it('rejects things that are not maps, with a readable reason', () => {

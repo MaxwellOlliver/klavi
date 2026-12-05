@@ -13,6 +13,8 @@ export type PartRole = 'player' | 'accompaniment';
 export type MapLicense = 'public-domain' | 'cc-by' | 'cc-by-sa' | 'original' | 'unknown';
 /** The map's colours, `#rrggbb`: its tile is a gradient from the first to the second when it has no cover. */
 export type MapColors = readonly [from: string, to: string];
+/** How hard a song is, 1 (easiest) … 5, as song select shows it. */
+export type Difficulty = 1 | 2 | 3 | 4 | 5;
 
 export interface InstrumentRef {
   kind: 'sampled-piano' | 'soundfont';
@@ -103,6 +105,12 @@ export interface KlaviMap {
      * between copies of the map; these travel with it.
      */
     colors?: MapColors;
+    /**
+     * The difficulty the mapper gave the song (see isDifficulty), for every
+     * hand choice. Without one, song select estimates it from how many notes
+     * a second the chosen part has (songStats.ts).
+     */
+    difficulty?: Difficulty;
   };
   /** Ticks per quarter note. */
   ppq: number;

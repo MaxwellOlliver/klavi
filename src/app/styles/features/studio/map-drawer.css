@@ -1,4 +1,4 @@
-/* Map details drawer: cover, colours, title, composer and license. */
+/* Map details drawer: cover, colours, title, composer, license and difficulty. */
 
 .drawer-backdrop {
   position: fixed;
@@ -123,25 +123,27 @@
   margin: 4px 0 0;
 }
 
-/* Map colours: preset swatches and a hue slider for each end. */
+/* A titled section (colours, difficulty): a heading with a hint under it, then its controls. */
 
-.drawer-colors {
+.drawer-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.drawer-colors-head {
+.drawer-section-head {
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
-.drawer-colors-title {
+.drawer-section-title {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-faint);
 }
+
+/* Map colours: preset swatches and a hue slider for each end. */
 
 .drawer-swatches {
   display: grid;
@@ -202,4 +204,94 @@
 .drawer-hue .slider-thumb {
   border-color: #fff;
   background: transparent;
+}
+
+/* Difficulty: Auto, or a level picked on five bars (hovering previews it). */
+
+.drawer-difficulty {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.drawer-level-auto {
+  appearance: none;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  font: 600 12px/1 var(--font);
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.drawer-level-auto:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--text);
+}
+
+.drawer-level-auto[aria-checked='true'] {
+  border-color: var(--primary);
+  background: rgba(139, 92, 255, 0.16);
+  color: #fff;
+}
+
+.drawer-level-auto:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.drawer-levels {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+
+.drawer-level {
+  appearance: none;
+  flex: 1;
+  padding: 8px 0; /* a taller target than the bar */
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.drawer-level i {
+  display: block;
+  height: 10px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  transition:
+    background 0.12s,
+    opacity 0.12s;
+}
+
+.drawer-levels-easy .drawer-level.on i {
+  background: var(--right);
+}
+
+.drawer-levels-medium .drawer-level.on i {
+  background: var(--primary);
+}
+
+.drawer-levels-hard .drawer-level.on i {
+  background: var(--left);
+}
+
+/* Auto's estimate: the same bars, dimmer, since nobody picked them. */
+.drawer-levels-estimated .drawer-level.on i {
+  opacity: 0.45;
+}
+
+.drawer-level:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.drawer-level-text {
+  font-size: 12.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

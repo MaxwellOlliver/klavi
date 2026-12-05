@@ -1,12 +1,16 @@
 import { Drawer } from '@base-ui/react/drawer';
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { mapFromDoc } from '@/engine/editor/doc';
 import type { Editor } from '@/engine/editor/Editor';
-import type { MapColors, MapLicense } from '@/engine/map/types';
+import { compileMap } from '@/engine/map/compile';
+import { estimateDifficulty } from '@/engine/map/songStats';
+import type { Difficulty, MapColors, MapLicense } from '@/engine/map/types';
 import { Select } from '@/app/components/Select';
 import { Slider } from '@/app/components/Slider';
 import { useEditor } from '@/app/hooks/useEditor';
 import { gradientFrom, gradientTo, hueOf, hueName, MAP_COLOR_PRESETS, sameColors } from '@/app/lib/colors';
 import { COVER_FILE_ACCEPT } from '@/app/lib/coverImage';
+import { DIFFICULTY_LEVELS, difficultyTone } from '@/app/lib/difficulty';
 import { formatDuration } from '@/app/lib/format';
 import { hueFor, tileFor } from '@/app/lib/tiles';
 import { setCoverFromFile } from './setCoverFromFile';
@@ -22,7 +26,8 @@ const LICENSES: { value: MapLicense; label: string }[] = [
 /**
  * The map's details in a drawer from the left (Base UI Drawer), opened from
  * the cover and title in the editor header: the cover, colours, title,
- * composer and license. Everything saves as you type, like the rest of the map.
+ * composer, license and difficulty. Everything saves as you type, like the
+ * rest of the map.
  */
 export function MapDrawer({ editor, mapId, onClose }: { editor: Editor; mapId: string; onClose: () => void }) {
   const meta = useEditor((s) => s.doc?.meta);
@@ -66,6 +71,7 @@ export function MapDrawer({ editor, mapId, onClose }: { editor: Editor; mapId: s
                 <span>License</span>
                 <Select ariaLabel="License" value={meta?.license ?? 'original'} options={LICENSES} onChange={(license: MapLicense) => editor.setMeta({ license })} />
               </div>
+              <DifficultyEditor editor={editor} difficulty={meta?.difficulty} />
               {meta?.source && <p className="hint">Source: {meta.source}</p>}
 
               <MapStats noteCount={noteCount} />
@@ -91,6 +97,66 @@ function MapStats({ noteCount }: { noteCount: number }) {
       {lengthMs > 0 && ` · about ${formatDuration(lengthMs)}`} · saved in this browser as you go
     </p>
   );
+}
+
+/**
+ * The difficulty song select shows. Auto estimates it from how many notes a
+ * second the part has (song select does that for the hands the player
+ * chose; here it's both hands, dimmed). A click on a bar gives the map that
+ * level, for every hand choice; hovering previews it.
+ */
+function DifficultyEditor({ editor, difficulty }: { editor: Editor; difficulty: Difficulty | undefined }) {
+  const estimate = useEstimatedDifficulty();
+  const [hover, setHover] = useState<Difficulty | null>(null);
+  const shown = hover ?? difficulty ?? estimate;
+  const estimated = !difficulty && hover === null;
+  return (
+    <section className="drawer-section" aria-label="Difficulty">
+      <div className="drawer-section-head">
+        <span className="drawer-section-title">Difficulty</span>
+        <span className="hint">Shown in song select. Auto works it out from how many notes a second the part has; a level you pick shows for every hand choice.</span>
+      </div>
+      <div className="drawer-difficulty" role="radiogroup" aria-label="Difficulty">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!difficulty}
+          className="drawer-level-auto"
+          title="Estimated from how many notes a second the part has"
+          onClick={() => editor.setDifficulty(null)}
+        >
+          Auto
+        </button>
+        <div className={`drawer-levels drawer-levels-${difficultyTone(shown)} ${estimated ? 'drawer-levels-estimated' : ''}`} onPointerLeave={() => setHover(null)}>
+          {DIFFICULTY_LEVELS.map((level) => (
+            <button
+              key={level}
+              type="button"
+              role="radio"
+              aria-checked={difficulty === level}
+              aria-label={`${level} of 5`}
+              className={`drawer-level ${level <= shown ? 'on' : ''}`}
+              onPointerEnter={() => setHover(level)}
+              onClick={() => editor.setDifficulty(level)}
+            >
+              <i />
+            </button>
+          ))}
+        </div>
+        <span className="drawer-level-text">{shown} of 5</span>
+      </div>
+    </section>
+  );
+}
+
+/** Auto's difficulty for the map with both hands, worked out again only when the notes or their timing change. */
+function useEstimatedDifficulty(): Difficulty {
+  const doc = useEditor((s) => s.doc);
+  const notes = doc?.notes;
+  const parts = doc?.parts;
+  const tempo = doc?.tempo;
+  const ppq = doc?.ppq;
+  return useMemo(() => (doc ? estimateDifficulty(compileMap(mapFromDoc(doc), 'both')) : 1), [notes, parts, tempo, ppq]);
 }
 
 /** The cover, big: pick or replace an image, or remove it. Dropping an image on the editor works too. */
@@ -142,9 +208,9 @@ function ColorsEditor({ editor, mapId, colors, hasCover }: { editor: Editor; map
   const from = colors ? colors[0] : gradientFrom(auto);
   const to = colors ? colors[1] : gradientTo((auto + 50) % 360);
   return (
-    <section className="drawer-colors" aria-label="Map colours">
-      <div className="drawer-colors-head">
-        <span className="drawer-colors-title">Colours</span>
+    <section className="drawer-section" aria-label="Map colours">
+      <div className="drawer-section-head">
+        <span className="drawer-section-title">Colours</span>
         <span className="hint">{hasCover ? 'For each hand’s notes, and the tile without a cover.' : 'For each hand’s notes, and the tile while there’s no cover.'}</span>
       </div>
       <div className="drawer-swatches">

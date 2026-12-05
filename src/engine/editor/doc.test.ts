@@ -20,6 +20,7 @@ import {
   setAudioSource,
   setColors,
   setCover,
+  setDifficulty,
   setPressEdge,
   setTempo,
   splitClip,
@@ -207,6 +208,22 @@ describe('map colours', () => {
     expect(setColors(doc, ['#22e8ff', '#ff2bd6'])).toBe(doc);
     const none = emptyDoc();
     expect(setColors(none, null)).toBe(none);
+  });
+});
+
+describe('difficulty', () => {
+  it('sets, keeps through the map and removes it', () => {
+    const doc = setDifficulty(emptyDoc(), 4);
+    expect(mapFromDoc(doc).meta.difficulty).toBe(4);
+    expect(docFromMap(mapFromDoc(doc)).meta.difficulty).toBe(4);
+    expect('difficulty' in setDifficulty(doc, null).meta).toBe(false);
+  });
+
+  it('returns the same doc when nothing changes', () => {
+    const doc = setDifficulty(emptyDoc(), 2);
+    expect(setDifficulty(doc, 2)).toBe(doc);
+    const none = emptyDoc();
+    expect(setDifficulty(none, null)).toBe(none);
   });
 });
 

@@ -1,0 +1,26 @@
+/* Difficulty bars (components/DifficultyBars.tsx): five bars, the lit ones in the level's tone. */
+
+.bars {
+  display: inline-flex;
+  gap: 3px;
+  vertical-align: 1px;
+}
+
+.bars i {
+  width: 4px;
+  height: 11px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.bars-easy i.on {
+  background: var(--right);
+}
+
+.bars-medium i.on {
+  background: var(--primary);
+}
+
+.bars-hard i.on {
+  background: var(--left);
+}
