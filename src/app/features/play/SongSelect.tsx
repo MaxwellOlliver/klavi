@@ -23,7 +23,7 @@ import type { AudioFile } from '@/app/lib/download';
 import { formatDuration } from '@/app/lib/format';
 import { rangeName, smallestKeyboardFor } from '@/app/lib/music';
 import { readSongFile, SONG_FILE_ACCEPT } from '@/app/lib/songFiles';
-import { hueFor, tileFor } from '@/app/lib/tiles';
+import { colorsFor, tileFor } from '@/app/lib/tiles';
 import { KeyboardFit } from '@/app/features/keyboard/KeyboardFit';
 import { useActiveKeyboard } from '@/app/features/keyboard/useActiveKeyboard';
 import { LIST_METRICS, songListLayout } from './songListLayout';
@@ -208,8 +208,8 @@ export function SongSelect({ game, onEdit, active }: Props) {
       onDrop={onDrop}
     >
       {/* The selected song's cover fills the screen, dim and blurred, like osu's song select. Keyed so a new cover fades in. */}
-      {selected?.map.meta.cover && <div key={`${selected.id}:${selected.map.meta.cover.length}`} className="ss-cover" style={{ backgroundImage: tileFor(selected.id, selected.map.meta.cover) }} />}
-      <div className="ss-glow" style={{ backgroundColor: selected ? `hsl(${hueFor(selected.id)} 100% 55%)` : undefined }} />
+      {selected?.map.meta.cover && <div key={`${selected.id}:${selected.map.meta.cover.length}`} className="ss-cover" style={{ backgroundImage: tileFor(selected.id, selected.map.meta) }} />}
+      <div className="ss-glow" style={{ backgroundColor: selected ? colorsFor(selected.id, selected.map.meta.colors)[0] : undefined }} />
       <div className="ss-glow ss-glow-2" />
       <div className="neon-floor" />
 
@@ -272,7 +272,7 @@ export function SongSelect({ game, onEdit, active }: Props) {
               onClick={() => (d === 0 ? undefined : pick(i))}
               onDoubleClick={() => d === 0 && play()}
             >
-              <span className="ss-thumb" style={{ backgroundImage: tileFor(song.id, song.map.meta.cover) }} />
+              <span className="ss-thumb" style={{ backgroundImage: tileFor(song.id, song.map.meta) }} />
               <span className="ss-meta">
                 <span className="ss-item-title">{song.map.meta.title}</span>
                 <span className="ss-item-sub">

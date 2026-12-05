@@ -1,8 +1,8 @@
 import type { AudioStatus, EditorPrefs, EditorStore, TransportState } from '../../state/editorStore';
 import type { KlaviStore } from '../../state/store';
 import { AccompanimentScheduler, type TimedNote } from '../audio/AccompanimentScheduler';
-import { withAutoPedal } from '../audio/autoPedal';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from '../audio/AudioEngine';
+import { withMapPedal } from '../audio/sustain';
 import { switchSound } from '../audio/switchSound';
 import { TransportClock } from '../clock/TransportClock';
 import { isTyping, KeyboardInput } from '../input/keyboardInput';
@@ -10,43 +10,51 @@ import { MidiInput, type MidiDeviceInfo } from '../input/midiInput';
 import type { InputEvent } from '../input/types';
 import { importMidi } from '../map/importMidi';
 import { PACKAGE_FILE, unpackKlavi } from '../map/klaviPackage';
+import { pedalToMs } from '../map/pedal';
 import { TempoMap } from '../map/tempo';
 import type { SoundId } from '../audio/sounds';
 import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
-import type { Hand, KlaviMap, MeterPoint, TempoPoint } from '../map/types';
+import type { Hand, KlaviMap, MapColors, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './AudioSource';
 import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
+  addPress,
   bpmOf,
+  clearPedal,
   clipAt,
   clipById,
   deleteClip,
   deleteNotes,
+  deletePress,
   docFromMap,
   emptyDoc,
   mapFromDoc,
   moveClip,
   moveNotes,
+  movePress,
   notesInBox,
   partForHand,
   partOf,
   pasteNotes,
   quantizeNotes,
+  recordPedal,
   relinkAudio,
   removeAudio,
   resizeNotes,
   setAudioMix,
   setAudioSource,
   setClipIn,
+  setColors,
   setCover,
   setClipOut,
   setClipRate,
   setMeta,
   setMeter,
   setNotesPart,
+  setPressEdge,
   setTempo,
   setTone,
   splitClip,
@@ -72,7 +80,9 @@ type Gesture =
   | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
   | { kind: 'clip-move'; base: EditorDoc; id: number; startX: number; origStartMs: number }
   | { kind: 'clip-trim'; base: EditorDoc; id: number; edge: 'start' | 'end' }
-  | { kind: 'clip-stretch'; base: EditorDoc; id: number; edge: 'start' | 'end' };
+  | { kind: 'clip-stretch'; base: EditorDoc; id: number; edge: 'start' | 'end' }
+  /** Dragging a pedal press (body) or where it goes down or comes up (start, end); `from` is that tick at the start. */
+  | { kind: 'press'; base: EditorDoc; index: number; edge: 'body' | 'start' | 'end'; from: number; startX: number; moved: boolean };
 
 interface Recording {
   /** Where the take starts (the playhead when Record was pressed). */
@@ -80,6 +90,13 @@ interface Recording {
   take: TakeNote[];
   /** Take notes whose key is still down, by pitch. */
   open: Map<number, TakeNote>;
+  /** What the take plays on the sustain pedal. */
+  pedal: { fromTick: number; spans: PedalSpan[]; downTick: number | null };
+  /**
+   * Whether the take used the pedal. Only then does it replace the pedal it
+   * plays over, so a take on a keyboard without one leaves the pedal alone.
+   */
+  pedalUsed: boolean;
 }
 
 export type PositionListener = (ms: number, bar: number, beat: number) => void;
@@ -143,7 +160,11 @@ export class Editor {
 
   private gesture: Gesture | null = null;
   private hoverNote: number | null = null;
+  /** Index of the pedal press under the pointer. */
+  private hoverPress: number | null = null;
   private readonly pressed = new Set<number>();
+  /** The sustain pedal, as the last event left it (a take starting with it down records that). */
+  private pedalDown = false;
   private readonly tapper = new TapTempo();
   private readonly midi: MidiInput;
   private readonly keyboard: KeyboardInput;
@@ -171,6 +192,8 @@ export class Editor {
       selected: this.selected,
       selectedClipId: null,
       take: [],
+      takePedal: null,
+      hotPress: null,
       nowTick: 0,
       playheadMs: 0,
       startMs: 0,
@@ -265,11 +288,12 @@ export class Editor {
     }
   }
 
-  /** A file opened over this map keeps the map's cover and tone unless it brings its own (a .mid never has either). */
+  /** A file opened over this map keeps the map's cover, colours and tone unless it brings its own (a .mid never has any). */
   private keepingLook(map: KlaviMap): KlaviMap {
     const { meta, tone } = this.history.present;
     let kept = map;
     if (meta.cover && !kept.meta.cover) kept = { ...kept, meta: { ...kept.meta, cover: meta.cover } };
+    if (meta.colors && !kept.meta.colors) kept = { ...kept, meta: { ...kept.meta, colors: meta.colors } };
     if (tone && !kept.tone) kept = { ...kept, tone };
     return kept;
   }
@@ -315,6 +339,13 @@ export class Editor {
   removeAudioTrack(): void {
     this.selectedClipId = null;
     this.commit(removeAudio(this.history.present));
+  }
+
+  /** Forget the recorded pedal (one undo step): playback goes back to ringing notes by itself. */
+  clearPedal(): void {
+    const doc = this.history.present;
+    const next = clearPedal(doc);
+    if (next !== doc) this.commit(next);
   }
 
   // ── Transport ──────────────────────────────────────────────────────
@@ -425,7 +456,9 @@ export class Editor {
     if (this.clock) this.stop();
     const fromMs = this.startMs;
     const countInMs = this.prefs.countIn ? this.barLengthBefore(fromMs) : 0;
-    this.recording = { fromMs, take: [], open: new Map() };
+    const fromTick = Math.max(0, Math.round(this.tempo.msToTick(fromMs)));
+    const down = this.pedalDown;
+    this.recording = { fromMs, take: [], open: new Map(), pedal: { fromTick, spans: [], downTick: down ? fromTick : null }, pedalUsed: down };
     await this.play(fromMs - countInMs);
   }
 
@@ -560,6 +593,16 @@ export class Editor {
     const doc = this.history.present;
     const next = setCover(doc, cover);
     if (next !== doc) this.commit(next);
+  }
+
+  /**
+   * Set the map's colours, its tile when it has no cover, or null for a hue
+   * from its id. A slider drag passes a `coalesce` key, so it's one undo step.
+   */
+  setColors(colors: MapColors | null, coalesce?: string): void {
+    const doc = this.history.present;
+    const next = setColors(doc, colors);
+    if (next !== doc) this.commit(next, coalesce);
   }
 
   /**
@@ -725,6 +768,8 @@ export class Editor {
         break;
       case 'sustain':
         audio?.setSustain(event.down);
+        this.pedalDown = event.down;
+        this.recordSustain(event.down, event.perfMs);
         break;
     }
     this.requestDraw();
@@ -751,6 +796,21 @@ export class Editor {
     this.closeTakeNote(recording, note, Math.round(this.tempo.msToTick(ms)));
   }
 
+  private recordSustain(down: boolean, perfMs: number): void {
+    const { recording, clock } = this;
+    if (!recording) return;
+    const pedal = recording.pedal;
+    // Pressed or let go before playback starts (the piano still loading) or during the count-in: the take starts with the pedal that way.
+    const ms = clock ? clock.fromPerfTime(perfMs) - this.klavi.getState().settings.inputOffsetMs : null;
+    const tick = ms === null ? pedal.fromTick : Math.max(pedal.fromTick, Math.round(this.tempo.msToTick(ms)));
+    recording.pedalUsed = true;
+    if (down && pedal.downTick === null) pedal.downTick = tick;
+    else if (!down && pedal.downTick !== null) {
+      if (tick > pedal.downTick) pedal.spans.push({ tick: pedal.downTick, durationTicks: tick - pedal.downTick });
+      pedal.downTick = null;
+    }
+  }
+
   private closeTakeNote(recording: Recording, note: number, tick: number): void {
     const open = recording.open.get(note);
     if (!open) return;
@@ -758,21 +818,33 @@ export class Editor {
     recording.open.delete(note);
   }
 
-  /** Stop recording at song time `ms`: close held notes and add the take as one undoable step, selected. */
+  /**
+   * Stop recording at song time `ms`: close held notes and add the take as one
+   * undoable step, its notes selected. If the take used the pedal, what it
+   * played replaces the pedal from the take's start to here, in the same step.
+   */
   private finishRecording(ms: number): void {
     const recording = this.recording;
     this.recording = null;
     if (!recording) return;
     const endTick = Math.round(this.tempo.msToTick(ms));
     for (const note of [...recording.open.keys()]) this.closeTakeNote(recording, note, endTick);
-    if (recording.take.length === 0) return;
-    const { doc, ids } = addNotes(
-      this.history.present,
-      recording.take.map((n) => ({ tick: n.tick, note: n.note, durationTicks: (n.endTick ?? n.tick + 1) - n.tick, velocity: n.velocity, partId: n.partId })),
-    );
-    this.selected = new Set(ids);
-    this.selectedClipId = null;
-    this.commit(doc);
+    let doc = this.history.present;
+    if (recording.take.length > 0) {
+      const added = addNotes(
+        doc,
+        recording.take.map((n) => ({ tick: n.tick, note: n.note, durationTicks: (n.endTick ?? n.tick + 1) - n.tick, velocity: n.velocity, partId: n.partId })),
+      );
+      doc = added.doc;
+      this.selected = new Set(added.ids);
+      this.selectedClipId = null;
+    }
+    const { fromTick, spans, downTick } = recording.pedal;
+    if (recording.pedalUsed && endTick > fromTick) {
+      const take = downTick === null ? spans : [...spans, { tick: downTick, durationTicks: endTick - downTick }];
+      doc = recordPedal(doc, fromTick, endTick, take);
+    }
+    if (doc !== this.history.present) this.commit(doc);
   }
 
   private onStretched(source: AudioSource, error?: string): void {
@@ -806,11 +878,16 @@ export class Editor {
     if (!this.audio) void this.enableAudio(); // this is a user gesture: unlock audio and start loading the piano
 
     if (e.button === 2) {
-      // Right-click deletes a note.
+      // Right-click deletes a note or a pedal press.
       const hit = region === 'notes' ? this.view.hitNote(x, y, doc, this.tempo) : null;
       if (hit) {
         this.selected.delete(hit.note.id);
         this.commit(deleteNotes(doc, new Set([hit.note.id])));
+      }
+      const press = region === 'pedal' ? this.view.hitPress(x, y, doc, this.tempo) : null;
+      if (press) {
+        this.hoverPress = null;
+        this.commit(deletePress(doc, press.index));
       }
       return;
     }
@@ -825,6 +902,8 @@ export class Editor {
       this.audition(note);
     } else if (region === 'audio') {
       this.pointerDownAudio(e, x, y, doc);
+    } else if (region === 'pedal') {
+      this.pointerDownPedal(x, y, doc);
     } else if (region === 'notes') {
       this.pointerDownNotes(e, x, y, doc);
     }
@@ -844,6 +923,16 @@ export class Editor {
       else this.gesture = { kind: 'clip-trim', base: doc, id, edge: hit.edge };
     }
     this.changed(false);
+  }
+
+  /** On a pedal press: drag it, or drag where it goes down or comes up. Double-clicking empty lane adds one (onDoubleClick). */
+  private pointerDownPedal(x: number, y: number, doc: EditorDoc): void {
+    const hit = this.view.hitPress(x, y, doc, this.tempo);
+    const press = hit ? doc.pedal?.[hit.index] : undefined;
+    if (!hit || !press) return;
+    this.history.begin();
+    const from = hit.edge === 'end' ? press.tick + press.durationTicks : press.tick;
+    this.gesture = { kind: 'press', base: doc, index: hit.index, edge: hit.edge, from, startX: x, moved: false };
   }
 
   private pointerDownNotes(e: PointerEvent, x: number, y: number, doc: EditorDoc): void {
@@ -888,6 +977,14 @@ export class Editor {
     const { x, y } = this.local(e);
     const vp = this.view.vp;
     const doc = this.history.present;
+    if (vp.region(x, y) === 'pedal') {
+      // A press as long as a note added here would be, from the grid line before the pointer.
+      if (this.view.hitPress(x, y, doc, this.tempo)) return;
+      const next = addPress(doc, Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey)), this.noteLengthTicks());
+      if (next !== doc) this.commit(next);
+      this.updateHover(x, y, e);
+      return;
+    }
     if (vp.region(x, y) !== 'notes' || this.view.hitNote(x, y, doc, this.tempo)) return;
     const note = vp.noteAt(y);
     const tick = Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey));
@@ -963,6 +1060,16 @@ export class Editor {
         this.history.preview(stretchClip(g.base, g.id, g.edge, ms));
         break;
       }
+      case 'press': {
+        // Only once the pointer has really moved, so a click doesn't snap an off-grid press to the grid.
+        if (!g.moved && Math.abs(x - g.startX) < 3) return;
+        g.moved = true;
+        const tick = this.snapTick(g.from + this.tickAt(x) - this.tickAt(g.startX), 'round', e.altKey);
+        this.history.preview(
+          g.edge === 'body' ? movePress(g.base, g.index, tick - g.from) : setPressEdge(g.base, g.index, g.edge, tick, this.minNoteTicks(e.altKey)),
+        );
+        break;
+      }
     }
     this.changed(false);
   };
@@ -993,6 +1100,7 @@ export class Editor {
   private readonly onPointerLeave = (): void => {
     if (this.gesture) return;
     this.hoverNote = null;
+    this.hoverPress = null;
     this.requestDraw();
   };
 
@@ -1027,7 +1135,14 @@ export class Editor {
     const region = vp.region(x, y);
     let cursor = 'default';
     let hoverNote: number | null = null;
-    if (region === 'notes') {
+    let hoverPress: number | null = null;
+    if (region === 'pedal') {
+      const hit = this.view.hitPress(x, y, doc, this.tempo);
+      if (hit) {
+        hoverPress = hit.index;
+        cursor = hit.edge === 'body' ? 'grab' : 'ew-resize';
+      }
+    } else if (region === 'notes') {
       hoverNote = vp.noteAt(y);
       const hit = this.view.hitNote(x, y, doc, this.tempo);
       if (hit) cursor = hit.edge === 'end' ? 'ew-resize' : 'grab';
@@ -1038,8 +1153,9 @@ export class Editor {
       cursor = 'pointer';
     }
     this.view.canvas.style.cursor = cursor;
-    if (hoverNote !== this.hoverNote) {
+    if (hoverNote !== this.hoverNote || hoverPress !== this.hoverPress) {
       this.hoverNote = hoverNote;
+      this.hoverPress = hoverPress;
       this.requestDraw();
     }
   }
@@ -1267,7 +1383,7 @@ export class Editor {
     }
     const clock = this.clock;
     if (!clock || !prev) return;
-    if (prev.notes !== doc.notes || prev.tempo !== doc.tempo) this.scheduler?.replaceNotes(this.timedNotes());
+    if (prev.notes !== doc.notes || prev.tempo !== doc.tempo || prev.pedal !== doc.pedal) this.scheduler?.replaceNotes(this.timedNotes());
     if (prev.tempo !== doc.tempo || prev.meters !== doc.meters) this.metronome?.resync();
     if (prev.audio !== doc.audio) {
       const sameClips = prev.audio?.clips === doc.audio?.clips && prev.audio?.sourceId === doc.audio?.sourceId;
@@ -1345,6 +1461,7 @@ export class Editor {
     s.selected = this.selected;
     s.selectedClipId = this.selectedClipId;
     s.take = this.recording?.take ?? [];
+    s.takePedal = this.recording?.pedalUsed ? this.recording.pedal : null;
     s.nowTick = this.tempo.msToTick(this.playheadMs);
     s.playheadMs = this.playheadMs;
     s.startMs = this.startMs;
@@ -1352,6 +1469,7 @@ export class Editor {
     s.hoverNote = this.hoverNote;
     const g = this.gesture;
     s.marquee = g?.kind === 'marquee' ? g : null;
+    s.hotPress = g?.kind === 'press' ? g.index : this.hoverPress;
     s.source = this.currentSource();
     this.view.draw(s);
 
@@ -1382,14 +1500,16 @@ export class Editor {
     for (const id of [...this.sources.keys()].slice(0, -2)) if (id !== keep && id !== current) this.sources.delete(id);
   }
 
-  /** The notes playback plays, ringing as if the pedal were down (maps don't keep the pedal). */
+  /** The notes playback plays, through the recorded pedal, or ringing as if it were down when there's none. */
   private timedNotes(): TimedNote[] {
     if (!this.prefs.hearNotes) return [];
-    return withAutoPedal(
-      this.history.present.notes.map((n) => {
+    const doc = this.history.present;
+    return withMapPedal(
+      doc.notes.map((n) => {
         const timeMs = this.tempo.tickToMs(n.tick);
         return { timeMs, durationMs: this.tempo.tickToMs(n.tick + n.durationTicks) - timeMs, note: n.note, velocity: n.velocity };
       }),
+      doc.pedal ? pedalToMs(doc.pedal, this.tempo) : null,
     );
   }
 

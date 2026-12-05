@@ -19,6 +19,7 @@ import { ContextBar } from './ContextBar';
 import { EditorToolbar } from './EditorToolbar';
 import { HelpModal } from './HelpModal';
 import { MapDrawer } from './MapDrawer';
+import { PedalLane } from './PedalLane';
 import { setCoverFromFile } from './setCoverFromFile';
 import { TONE_COLORS, TONE_ORDER } from './toneColors';
 import { ToneModal } from './ToneModal';
@@ -154,6 +155,7 @@ export function EditorScreen({ mapId, onPlay }: Props) {
         >
           <div className="editor-canvas" ref={hostRef} />
           {editor && <AudioLane editor={editor} />}
+          {editor && <PedalLane editor={editor} />}
           {editor && <ContextBar editor={editor} />}
           <EditorAlert />
           <PianoLoading />
@@ -222,9 +224,10 @@ function EditorHeader(props: {
 function MapButton({ mapId, onClick, disabled }: { mapId: string; onClick: () => void; disabled: boolean }) {
   const title = useEditor((s) => s.doc?.meta.title ?? '');
   const cover = useEditor((s) => s.doc?.meta.cover);
+  const colors = useEditor((s) => s.doc?.meta.colors);
   return (
-    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license and cover">
-      <span className="ed-map-cover" style={{ backgroundImage: tileFor(mapId, cover) }} aria-hidden="true" />
+    <button type="button" className="ed-map" onClick={onClick} disabled={disabled} title="Map details: title, composer, license, cover and colours">
+      <span className="ed-map-cover" style={{ backgroundImage: tileFor(mapId, { cover, colors }) }} aria-hidden="true" />
       <span className="ed-title">{title || 'Untitled'}</span>
       <span className="ed-map-edit" aria-hidden="true">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

@@ -1,0 +1,24 @@
+/* The pedal lane's label and menu, laid over the canvas. It shares the audio lane's .lane-* layout and menu look. */
+
+.pedal-hint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--lane-head) + 12px);
+  right: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  line-height: var(--lane-h);
+  color: var(--text-faint);
+}
+
+.pedal-menu-btn {
+  height: 14px;
+}
+
+.pedal-menu-note {
+  margin-top: 4px;
+  max-width: 290px;
+}

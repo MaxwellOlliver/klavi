@@ -157,7 +157,7 @@ export function StudioLibrary() {
                       if (e.key === 'Enter' && e.target === e.currentTarget) openMap(entry.id);
                     }}
                   >
-                    <div className="map-thumb" style={{ backgroundImage: tileFor(entry.id, entry.map.meta.cover) }}>
+                    <div className="map-thumb" style={{ backgroundImage: tileFor(entry.id, entry.map.meta) }}>
                       {entry.map.audio && (
                         <span className="map-badge">
                           <WaveIcon />

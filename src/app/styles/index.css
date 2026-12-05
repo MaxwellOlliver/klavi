@@ -26,6 +26,7 @@
 @import './features/studio/editor.css';
 @import './features/studio/toolbar.css';
 @import './features/studio/audio-lane.css';
+@import './features/studio/pedal-lane.css';
 @import './features/studio/context-bar.css';
 @import './features/studio/map-drawer.css';
 @import './features/studio/help.css';

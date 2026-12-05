@@ -1,5 +1,6 @@
 import { Midi } from '@tonejs/midi';
-import { computeRange, type KlaviMap, type MapNote, type MapPart } from './types';
+import { normalizePedal, PEDAL_DOWN_VALUE, pedalFromEvents } from './pedal';
+import { computeRange, type KlaviMap, type MapNote, type MapPart, type PedalSpan } from './types';
 
 type Track = Midi['tracks'][number];
 
@@ -21,6 +22,26 @@ function toMapNotes(track: Track, filter: (note: number) => boolean = () => true
     .sort((a, b) => a.tick - b.tick || a.note - b.note);
 }
 
+const SUSTAIN_CC = 64;
+
+/**
+ * The sustain pedal (CC64) the given tracks play, or undefined if none of them
+ * touches it. A press still down at the end lasts until `endTick`.
+ */
+function readPedal(tracks: readonly Track[], endTick: number): PedalSpan[] | undefined {
+  const withPedal = tracks.filter((t) => (t.controlChanges[SUSTAIN_CC]?.length ?? 0) > 0);
+  if (withPedal.length === 0) return undefined;
+  return normalizePedal(
+    withPedal.flatMap((t) =>
+      // @tonejs/midi gives controller values as 0…1.
+      pedalFromEvents(
+        t.controlChanges[SUSTAIN_CC]!.map((cc) => ({ tick: cc.ticks, down: Math.round(cc.value * 127) >= PEDAL_DOWN_VALUE })),
+        endTick,
+      ),
+    ),
+  );
+}
+
 const averagePitch = (track: Track) => track.notes.reduce((sum, n) => sum + n.midi, 0) / track.notes.length;
 
 const PIANO = { kind: 'sampled-piano', id: 'splendid-grand' } as const;
@@ -34,6 +55,9 @@ const PIANO = { kind: 'sampled-piano', id: 'splendid-grand' } as const;
  *   lowest is the left hand, any others become accompaniment;
  * - non-piano tracks are accompaniment (drums are dropped for now).
  * If the file has no piano programs at all, every melodic track is a candidate.
+ *
+ * The sustain pedal comes from the tracks the hands are taken from, and from
+ * tracks without notes (some files keep the pedal on a track of its own).
  */
 export function importMidi(data: ArrayBuffer | Uint8Array, fileName: string): KlaviMap {
   const midi = new Midi(data);
@@ -75,8 +99,10 @@ export function importMidi(data: ArrayBuffer | Uint8Array, fileName: string): Kl
     });
 
   const title = midi.name.trim() || fileName.replace(/\.(mid|midi)$/i, '');
+  const pedalTracks = [...used, ...midi.tracks.filter((t) => t.notes.length === 0)];
+  const pedal = readPedal(pedalTracks, midi.durationTicks);
 
-  return {
+  const map: KlaviMap = {
     formatVersion: 1,
     meta: { title, license: 'unknown', source: `Imported: ${fileName}` },
     ppq: midi.header.ppq,
@@ -88,4 +114,6 @@ export function importMidi(data: ArrayBuffer | Uint8Array, fileName: string): Kl
     range: computeRange(parts),
     parts,
   };
+  if (pedal) map.pedal = pedal;
+  return map;
 }

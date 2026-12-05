@@ -2,18 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { bachPreludeDemo } from '../map/demo';
 import {
   addNotes,
+  addPress,
+  clearPedal,
   clipDurationMs,
   clipEndMs,
+  deletePress,
   docFromMap,
   emptyDoc,
   mapFromDoc,
   moveClip,
   moveNotes,
+  movePress,
   partForHand,
   quantizeNotes,
+  recordPedal,
   resizeNotes,
   setAudioSource,
+  setColors,
   setCover,
+  setPressEdge,
   setTempo,
   splitClip,
   stretchClip,
@@ -184,5 +191,102 @@ describe('cover image', () => {
     expect(setCover(doc, cover)).toBe(doc);
     const none = emptyDoc();
     expect(setCover(none, null)).toBe(none);
+  });
+});
+
+describe('map colours', () => {
+  it('sets, keeps through the map and removes them', () => {
+    const doc = setColors(emptyDoc(), ['#22e8ff', '#ff2bd6']);
+    expect(mapFromDoc(doc).meta.colors).toEqual(['#22e8ff', '#ff2bd6']);
+    expect(docFromMap(mapFromDoc(doc)).meta.colors).toEqual(['#22e8ff', '#ff2bd6']);
+    expect('colors' in setColors(doc, null).meta).toBe(false);
+  });
+
+  it('returns the same doc when nothing changes', () => {
+    const doc = setColors(emptyDoc(), ['#22e8ff', '#ff2bd6']);
+    expect(setColors(doc, ['#22e8ff', '#ff2bd6'])).toBe(doc);
+    const none = emptyDoc();
+    expect(setColors(none, null)).toBe(none);
+  });
+});
+
+describe('sustain pedal', () => {
+  const span = (tick: number, durationTicks: number) => ({ tick, durationTicks });
+
+  it('has none until one is recorded, and keeps it through the map', () => {
+    const doc = emptyDoc();
+    expect(doc.pedal).toBeUndefined();
+    expect(mapFromDoc(doc)).not.toHaveProperty('pedal');
+    const recorded = recordPedal(doc, 0, 1920, [span(0, 960)]);
+    expect(mapFromDoc(recorded).pedal).toEqual([span(0, 960)]);
+    expect(docFromMap(mapFromDoc(recorded)).pedal).toEqual([span(0, 960)]);
+  });
+
+  it('replaces only the recorded stretch', () => {
+    const doc = recordPedal(emptyDoc(), 0, 3840, [span(0, 960), span(1920, 960)]);
+    expect(recordPedal(doc, 960, 2400, [span(1000, 100)]).pedal).toEqual([span(0, 960), span(1000, 100), span(2400, 480)]);
+  });
+
+  it('clears back to no recorded pedal', () => {
+    const doc = recordPedal(emptyDoc(), 0, 960, [span(0, 480)]);
+    expect('pedal' in clearPedal(doc)).toBe(false);
+    const none = emptyDoc();
+    expect(clearPedal(none)).toBe(none);
+  });
+
+  it('keeps the pedal on its beats when the tempo changes', () => {
+    const doc = recordPedal(emptyDoc(), 0, 1920, [span(480, 960)]);
+    expect(setTempo(doc, 90).pedal).toEqual([span(480, 960)]);
+  });
+});
+
+describe('editing pedal presses', () => {
+  const span = (tick: number, durationTicks: number) => ({ tick, durationTicks });
+  const pedalled = (...spans: { tick: number; durationTicks: number }[]) => ({ ...emptyDoc(), pedal: spans });
+
+  it('adds a press, cut short at the next one, and gives a map without one a recorded pedal', () => {
+    const added = addPress(emptyDoc(), 480, 240);
+    expect(added.pedal).toEqual([span(480, 240)]);
+    const doc = pedalled(span(0, 480), span(960, 480));
+    expect(addPress(doc, 600, 960).pedal).toEqual([span(0, 480), span(600, 360), span(960, 480)]);
+    expect(addPress(doc, 480, 120).pedal).toEqual([span(0, 480), span(480, 120), span(960, 480)]); // touching: a re-pedal
+  });
+
+  it("doesn't add a press on top of another", () => {
+    const doc = pedalled(span(0, 480));
+    expect(addPress(doc, 100, 240)).toBe(doc);
+    expect(addPress(doc, 0, 240)).toBe(doc);
+  });
+
+  it('moves a press between its neighbours and not before the song', () => {
+    const doc = pedalled(span(0, 480), span(960, 480), span(1920, 480));
+    expect(movePress(doc, 1, 240).pedal![1]).toEqual(span(1200, 480));
+    expect(movePress(doc, 1, 5000).pedal![1]).toEqual(span(1440, 480));
+    expect(movePress(doc, 1, -5000).pedal![1]).toEqual(span(480, 480));
+    expect(movePress(pedalled(span(240, 480)), 0, -1000).pedal).toEqual([span(0, 480)]);
+    expect(movePress(doc, 1, 0)).toBe(doc);
+  });
+
+  it('moves where the pedal goes down or comes up, keeping the press long enough and off its neighbours', () => {
+    const doc = pedalled(span(0, 480), span(960, 480), span(1920, 480));
+    expect(setPressEdge(doc, 1, 'end', 1680, 60).pedal![1]).toEqual(span(960, 720));
+    expect(setPressEdge(doc, 1, 'end', 9999, 60).pedal![1]).toEqual(span(960, 960));
+    expect(setPressEdge(doc, 1, 'end', 0, 60).pedal![1]).toEqual(span(960, 60));
+    expect(setPressEdge(doc, 1, 'start', 720, 60).pedal![1]).toEqual(span(720, 720));
+    expect(setPressEdge(doc, 1, 'start', 0, 60).pedal![1]).toEqual(span(480, 960));
+    expect(setPressEdge(doc, 1, 'start', 5000, 60).pedal![1]).toEqual(span(1380, 60));
+  });
+
+  it("doesn't shrink a press that's already shorter than the minimum", () => {
+    const doc = pedalled(span(960, 20));
+    expect(setPressEdge(doc, 0, 'end', 0, 60).pedal).toEqual([span(960, 20)]);
+    expect(setPressEdge(doc, 0, 'end', 1200, 60).pedal).toEqual([span(960, 240)]);
+  });
+
+  it('deletes a press and keeps the pedal recorded with none left', () => {
+    const doc = pedalled(span(0, 480), span(960, 480));
+    expect(deletePress(doc, 0).pedal).toEqual([span(960, 480)]);
+    expect(deletePress(deletePress(doc, 1), 0).pedal).toEqual([]);
+    expect(deletePress(doc, 5)).toBe(doc);
   });
 });

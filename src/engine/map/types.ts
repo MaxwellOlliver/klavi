@@ -11,6 +11,8 @@ import type { MapTone } from './tone';
 export type Hand = 'L' | 'R';
 export type PartRole = 'player' | 'accompaniment';
 export type MapLicense = 'public-domain' | 'cc-by' | 'cc-by-sa' | 'original' | 'unknown';
+/** The map's colours, `#rrggbb`: its tile is a gradient from the first to the second when it has no cover. */
+export type MapColors = readonly [from: string, to: string];
 
 export interface InstrumentRef {
   kind: 'sampled-piano' | 'soundfont';
@@ -35,6 +37,15 @@ export interface MapPart {
   instrument: InstrumentRef;
   /** Sorted by tick. */
   notes: MapNote[];
+}
+
+/**
+ * A stretch of time the sustain pedal is held down. Half pedal counts as down
+ * from the middle of its travel (64 of 127), like most pianos and synths.
+ */
+export interface PedalSpan {
+  tick: number;
+  durationTicks: number;
 }
 
 export interface TempoPoint {
@@ -86,6 +97,12 @@ export interface KlaviMap {
      * uploads), so it lives in the map and travels with it everywhere.
      */
     cover?: string;
+    /**
+     * The song's colours, for its tile when it has no cover (see isMapColors).
+     * Without them the tile takes a hue from the song's id, which changes
+     * between copies of the map; these travel with it.
+     */
+    colors?: MapColors;
   };
   /** Ticks per quarter note. */
   ppq: number;
@@ -98,6 +115,14 @@ export interface KlaviMap {
   audio?: MapAudio;
   /** The effects the notes play through (see tone.ts). Without one the map plays dry. */
   tone?: MapTone;
+  /**
+   * The sustain pedal as it was played (recorded in Studio or read from a
+   * .mid): sorted spans that don't overlap. Only the sound uses it: it's never
+   * judged and doesn't change the notes. Without it nobody recorded a pedal,
+   * and the preview and Studio let each note ring a little instead
+   * (audio/sustain.ts); an empty list is a pedal that was never pressed.
+   */
+  pedal?: PedalSpan[];
 }
 
 /** Smallest keyboard Klavi supports (decided: 49 keys, no octave folding). */

@@ -1,4 +1,4 @@
-/* Map details drawer: cover, title, composer and license. */
+/* Map details drawer: cover, colours, title, composer and license. */
 
 .drawer-backdrop {
   position: fixed;
@@ -121,4 +121,85 @@
 
 .drawer-stats {
   margin: 4px 0 0;
+}
+
+/* Map colours: preset swatches and a hue slider for each end. */
+
+.drawer-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-colors-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.drawer-colors-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.drawer-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+
+.drawer-swatch {
+  appearance: none;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  background-size: cover;
+  cursor: pointer;
+  font: 700 10px/1 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.drawer-swatch-auto {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.drawer-swatch:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.drawer-swatch[aria-pressed='true'] {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.drawer-swatch:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.drawer-hue .slider-track {
+  height: 6px;
+  background: linear-gradient(
+    90deg,
+    hsl(0 100% 58%),
+    hsl(60 100% 58%),
+    hsl(120 100% 58%),
+    hsl(180 100% 58%),
+    hsl(240 100% 62%),
+    hsl(300 100% 58%),
+    hsl(359 100% 58%)
+  );
+}
+
+.drawer-hue .slider-fill {
+  background: none;
+}
+
+.drawer-hue .slider-thumb {
+  border-color: #fff;
+  background: transparent;
 }

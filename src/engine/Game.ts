@@ -1,7 +1,7 @@
 import type { KeyboardProfile, KlaviStore, Results, Settings } from '../state/store';
 import { AccompanimentScheduler, type TimedNote } from './audio/AccompanimentScheduler';
 import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from './audio/AudioEngine';
-import { withAutoPedal } from './audio/autoPedal';
+import { withMapPedal, withPedal } from './audio/sustain';
 import { soundInfo, type SoundId } from './audio/sounds';
 import { switchSound } from './audio/switchSound';
 import { TransportClock } from './clock/TransportClock';
@@ -149,6 +149,7 @@ export class Game {
     this.map = map;
     this.setSongAudio(map.audio && audio?.fileName === map.audio.fileName ? audio : null);
     void this.renderer.setCover(map.meta.cover ?? null); // behind the notes; song select covers it until a run
+    this.renderer.setNoteColors(map.meta.colors ?? null);
     this.syncTone();
     this.syncSound();
     this.prepareChart();
@@ -209,8 +210,9 @@ export class Game {
     clock.setRate(settings.rate);
     this.clock = clock;
     this.syncTone(); // at this run's speed, for tempo-synced delays
-    // In auto play the game plays the player's part too.
-    this.scheduler = new AccompanimentScheduler(clock, (auto ? chart.notes : chart.accompaniment).map(toTimedNote), audio.accompaniment);
+    // In auto play the game plays the player's part too, and it plays through the map's pedal if one was recorded.
+    const played = (auto ? chart.notes : chart.accompaniment).map(toTimedNote);
+    this.scheduler = new AccompanimentScheduler(clock, chart.pedal ? withPedal(played, chart.pedal) : played, audio.accompaniment);
     this.autoPlayer = auto ? new AutoPlayer(chart.player) : null;
     this.track ??= new AudioTrackPlayer(audio.ctx);
 
@@ -246,8 +248,8 @@ export class Game {
     this.syncTone();
     const clock = new TransportClock(audio.ctx);
     clock.seek(previewStartMs(chart));
-    // Maps don't keep the pedal, so the preview rings notes as if it were down.
-    const scheduler = new AccompanimentScheduler(clock, withAutoPedal(chart.notes.map(toTimedNote)), audio.accompaniment);
+    // With the map's recorded pedal, or, without one, ringing notes as if it were down.
+    const scheduler = new AccompanimentScheduler(clock, withMapPedal(chart.notes.map(toTimedNote), chart.pedal), audio.accompaniment);
     clock.play();
     scheduler.start();
     // The song's recording plays along when the game has it (a map sent from Studio).

@@ -1,5 +1,6 @@
+import { parsePedal } from './pedal';
 import { parseTone } from './tone';
-import { computeRange, type KlaviMap, type MapAudio, type MapPart } from './types';
+import { computeRange, type KlaviMap, type MapAudio, type MapColors, type MapPart } from './types';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -15,6 +16,16 @@ const COVER_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+
  */
 export function isCoverImage(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_COVER_CHARS && COVER_DATA_URL.test(value);
+}
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+/**
+ * Map colours the app may use: exactly two `#rrggbb` strings. Nothing else
+ * gets through, so they're safe in a CSS gradient.
+ */
+export function isMapColors(value: unknown): value is MapColors {
+  return Array.isArray(value) && value.length === 2 && value.every((c) => typeof c === 'string' && HEX_COLOR.test(c));
 }
 
 /**
@@ -59,10 +70,18 @@ export function parseKlaviMap(json: unknown): KlaviMap {
   const tone = parseTone(json.tone);
   if (tone) map.tone = tone;
   else delete map.tone;
-  // A cover that isn't a usable image is left out rather than failing the whole map.
+  // The pedal keeps its valid spans; anything that isn't a list of them means none was recorded.
+  const pedal = parsePedal(json.pedal);
+  if (pedal) map.pedal = pedal;
+  else delete map.pedal;
+  // A cover that isn't a usable image, or colours that aren't two hex colours, are left out rather than failing the whole map.
   if (meta.cover !== undefined && !isCoverImage(meta.cover)) {
     const { cover: _dropped, ...rest } = map.meta;
     map.meta = rest;
+  }
+  if (meta.colors !== undefined) {
+    const { colors, ...rest } = map.meta;
+    map.meta = isMapColors(colors) ? { ...rest, colors: [colors[0].toLowerCase(), colors[1].toLowerCase()] } : rest;
   }
   return map;
 }

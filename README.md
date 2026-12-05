@@ -51,6 +51,7 @@ src/
       sounds.ts           sound catalog: grands, uprights, electric pianos, harpsichord, clavinet, organ…
       vcslPiano.ts        reads the Versilian pianos' SFZ files into smplr presets
       AccompanimentScheduler.ts  lookahead scheduler, never past the wait barrier
+      sustain.ts          how notes ring: through the recorded pedal, or the automatic one
     input/
       midiInput.ts        Web MIDI, judged on event.timeStamp
       keyboardInput.ts    QWERTY fallback
@@ -61,7 +62,8 @@ src/
       types.ts            Klavi map format v1 (ticks + tempo map, parts with hands)
       tempo.ts            tick ↔ ms over tempo changes
       compile.ts          map + chosen hands → notes in ms, player vs accompaniment
-      importMidi.ts       .mid → map (hand split heuristics)
+      importMidi.ts       .mid → map (hand split heuristics, sustain pedal)
+      pedal.ts            sustain pedal spans: merge, replace a stretch, ticks → ms
       demo.ts             Bach, Prelude in C BWV 846, bars 1–11
     render/
       Renderer.ts         PixiJS neon playfield, pooled sprites, HUD drawn in canvas
@@ -118,9 +120,10 @@ Personal bests come only from Normal or Survival runs at 100% speed or faster. E
 
 ## Studio (map editor)
 
-The **Studio** tab opens on your maps, kept in this browser. **New map** starts an empty one, **Import** starts one from a `.klavi` package (the map with its song), a `.mid` or a `.klavi.json`, and clicking a map opens it in the editor (its ⋯ menu duplicates, exports or deletes it). Click the thumbnail next to the title in the editor header (or drop an image on the editor) to give the map a cover: it becomes the song's thumbnail in Studio and song select and the dimmed background behind the falling notes, and goes along when you export. **Edit in Studio** on song select copies a song into a new map. The editor is a piano roll with the song's audio on a track above the notes, and it saves as you go.
+The **Studio** tab opens on your maps, kept in this browser. **New map** starts an empty one, **Import** starts one from a `.klavi` package (the map with its song), a `.mid` or a `.klavi.json`, and clicking a map opens it in the editor (its ⋯ menu duplicates, exports or deletes it). Click the thumbnail next to the title in the editor header (or drop an image on the editor) to give the map a cover: it becomes the song's thumbnail in Studio and song select and the dimmed background behind the falling notes, and goes along when you export. The map details (same button) also hold the map's two colours, from a preset or a hue slider each: the first colours the right hand's falling notes and the second the left hand's, and a map without a cover shows them as its thumbnail gradient. **Edit in Studio** on song select copies a song into a new map. The editor is a piano roll with the song's audio on a track above the notes, and it saves as you go.
 
 - **Record**: press `R`, and after a one-bar count-in play along on your MIDI keyboard (or the computer keyboard). Notes land where you played them, and the take comes in selected so `Q` snaps it to the grid.
+- **Sustain pedal**: play your keyboard's pedal while recording and it's kept with the map, in the pedal lane under the audio track, so the song sounds the way you pedalled it in Studio, song select and the game (it's never scored). A take that uses the pedal replaces the pedal where it plays. Adjust it by hand like notes: drag a press to move it, drag its ends to change when the pedal goes down and comes up (Alt ignores the grid), double-click the lane to add a press and right-click to delete one. Remove pedal in the lane's menu goes back to the automatic pedal, which lets each note ring a little. Imported `.mid` files bring their pedal too.
 - **Two cursors, like Reaper**: the violet start marker (click the bar numbers) is where playback and recording begin; the play cursor moves while playing and jumps back to the start marker when you stop, so you can retake. `Shift+Space` pauses where you are instead.
 - **Add notes like Reaper's MIDI editor**: double-click the grid to add a note in that lane (its length is the Length setting, its hand the Hand setting). Drag a note to move it or change its lane, drag its right edge to resize it (Alt ignores the grid), right-click to delete. Drag on empty grid to select a box of notes; `[` and `]` put the selection in the left or right hand.
 - **Grid and metronome** follow the map's tempo and time signature. Set the tempo by typing it or with Tap. Changing it keeps notes on their beats.
