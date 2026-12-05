@@ -3,6 +3,7 @@ import type { MapTone } from '../map/tone';
 import type { ScheduledInstrument } from './AccompanimentScheduler';
 import { DEFAULT_SOUND, soundInfo, type SoundId, type SoundInfo } from './sounds';
 import { ToneRack, type ToneChain } from './ToneRack';
+import { VcslPiano } from './vcslPiano';
 
 const ACCOMPANIMENT_STOP_ID = 'klavi-accompaniment';
 const PREVIEW_STOP_ID = 'klavi-preview';
@@ -27,6 +28,8 @@ export const createInstrument: InstrumentFactory = (ctx, sound, destination, onL
       return ElectricPiano(ctx, { instrument: source.instrument, destination, onLoadProgress });
     case 'soundfont':
       return Soundfont(ctx, { instrument: source.instrument, destination, onLoadProgress });
+    case 'versilian':
+      return VcslPiano(ctx, { instrument: source.instrument, gainDb: source.gainDb, destination, onLoadProgress });
   }
 };
 
