@@ -6,6 +6,10 @@ This is the **phase 1 spike**: MIDI in → falling notes → judge, with four pl
 
 ## Run it
 
+Play it at **https://maxwellolliver.github.io/klavi/**. Every push to `main` deploys there.
+
+To run it locally:
+
 ```bash
 npm install
 npm run dev        # http://localhost:5173

@@ -19,6 +19,8 @@ pnpm typecheck                             # tsc --noEmit
 pnpm build                                 # typecheck + vite build
 ```
 
+Every push to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`: typecheck, test, then `vite build --base=/klavi/`). The site is served from `/klavi/`, not the domain root, so reach assets through imports or `new URL(…, import.meta.url)`, never a root-absolute path like `/songs/x`.
+
 There is no linter. `tsc` is strict, with `noUnusedLocals`, `noUnusedParameters` and `verbatimModuleSyntax`, so type-only imports must use `import type`.
 
 `@/…` imports resolve to `src/` (tsconfig `paths`, read by Vite and Vitest through `resolve.tsconfigPaths`). In `src/app`, an import that leaves its own folder uses `@/` (`@/engine/…`, `@/state/…`, `@/app/components/…`) and a same-folder import stays `./`. Import blocks are ordered: packages, `@/engine`, `@/state`, `@/app/components`, `@/app/hooks`, `@/app/lib`, `@/app/features`, then `./`. The engine and state keep their relative imports.
