@@ -127,7 +127,7 @@ function DeviceRow({ device, game, showActive }: { device: MidiDeviceInfo; game:
   const range = useKlavi((s) => s.keyboards[device.key]?.range ?? null);
   const shift = useKlavi((s) => s.octaveShift[device.key] ?? 0);
   const active = useKlavi((s) => s.midi.active === device.key);
-  const blocked = useKlavi((s) => s.status === 'playing' || s.status === 'paused' || s.rangeSetup !== null);
+  const blocked = useKlavi((s) => s.status === 'playing' || s.status === 'paused' || s.status === 'resuming' || s.rangeSetup !== null);
 
   return (
     <li className="device">

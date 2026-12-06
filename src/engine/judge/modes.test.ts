@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FULL_HEALTH, healthAfter, isFailed, isPlayMode, waitsAtChords } from './modes';
+import { countsInOnResume, FULL_HEALTH, healthAfter, isFailed, isPlayMode, waitsAtChords } from './modes';
 
 describe('play modes', () => {
   it('knows its modes', () => {
@@ -13,6 +13,13 @@ describe('play modes', () => {
     expect(waitsAtChords('normal')).toBe(false);
     expect(waitsAtChords('survival')).toBe(false);
     expect(waitsAtChords('auto')).toBe(false);
+  });
+
+  it('counts in after a pause only in scored runs', () => {
+    expect(countsInOnResume('normal')).toBe(true);
+    expect(countsInOnResume('survival')).toBe(true);
+    expect(countsInOnResume('practice')).toBe(false);
+    expect(countsInOnResume('auto')).toBe(false);
   });
 });
 

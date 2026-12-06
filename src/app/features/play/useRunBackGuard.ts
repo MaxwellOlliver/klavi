@@ -3,16 +3,17 @@ import type { Game } from '@/engine/Game';
 import { klaviStore, type GameStatus } from '@/state/store';
 
 /** A run is on: from Start (while its sound loads, too) until the player is back at song select. */
-export const isRunStatus = (status: GameStatus): boolean => status === 'playing' || status === 'paused' || status === 'finished' || status === 'loading-audio';
+export const isRunStatus = (status: GameStatus): boolean =>
+  status === 'playing' || status === 'paused' || status === 'resuming' || status === 'finished' || status === 'loading-audio';
 
 /** The history entry a run stands on, on top of the Play screen's own. */
 const RUN_ENTRY = { klaviRun: true };
 const isRunEntry = (state: unknown): boolean => typeof state === 'object' && state !== null && (state as { klaviRun?: unknown }).klaviRun === true;
 
 /**
- * The browser's Back button during a run: playing, it pauses; paused or on the
- * results, it goes back to song select. It never leaves the Play screen while
- * a run is on.
+ * The browser's Back button during a run: playing (or counting in after a
+ * pause), it pauses; paused or on the results, it goes back to song select.
+ * It never leaves the Play screen while a run is on.
  *
  * A run has no URL of its own (see `routes.ts`), so this works with one extra
  * history entry on the Play URL, pushed when a run starts. Back pops it: the
@@ -53,7 +54,7 @@ export function useRunBackGuard(game: Game | null): void {
       }
       // Back during a run. A jump further back (the button's history list) still stays on Play.
       if (window.location.href !== playUrl) window.history.pushState(null, '', playUrl);
-      if (status === 'playing') game.pause();
+      if (status === 'playing' || status === 'resuming') game.pause();
       else if (status === 'paused' || status === 'finished') game.stop();
       sync(); // still running (paused, or the sound still loading): stand on a new entry
     };

@@ -29,7 +29,8 @@ export interface Settings {
   sound: SoundId;
 }
 
-export type GameStatus = 'empty' | 'ready' | 'loading-audio' | 'playing' | 'paused' | 'finished' | 'error';
+/** 'resuming' is the count (3, 2, 1) between the pause menu and the song going on. */
+export type GameStatus = 'empty' | 'ready' | 'loading-audio' | 'playing' | 'paused' | 'resuming' | 'finished' | 'error';
 
 export interface SongInfo {
   /** mapFingerprint() of the loaded map: personal bests are kept by it. */

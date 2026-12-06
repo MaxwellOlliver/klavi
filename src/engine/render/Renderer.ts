@@ -1,4 +1,5 @@
 import { Application, CanvasSource, Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
+import { countBeatProgress, countNumber } from '../clock/countdown';
 import type { CompiledChart, PlayNote } from '../map/compile';
 import type { JudgeEvent, Judgment, JudgeStats } from '../judge/Judge';
 import type { MapColors } from '../map/types';
@@ -21,6 +22,8 @@ export interface FrameState {
   waiting: boolean;
   /** Survival health, 0…1; NaN hides the health bar (other modes). */
   health: number;
+  /** Wall-clock ms left in the count before a paused run goes on; NaN when there's no count. */
+  countdownMs: number;
 }
 
 /** What the HUD shows about the song: set when a run starts or its settings change, never per frame. */
@@ -184,6 +187,11 @@ export class Renderer {
   private readonly modsText: Text;
   private readonly escText: Text;
   private lastStatsVersion = Number.NaN;
+  /** The count before a paused run goes on: its number, and "GET READY" under it. */
+  private readonly countText: Text;
+  private readonly countLabel: Text;
+  /** The number countText shows (0 while hidden), so its text changes only when the number does. */
+  private shownCount = 0;
 
   private chart: CompiledChart | null = null;
   /** What the player's keyboard sends right now, or null if unknown. */
@@ -295,7 +303,17 @@ export class Renderer {
     this.composerText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 13, fontWeight: '400', fill: COLORS.muted } });
     this.modsText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 11, fontWeight: '600', letterSpacing: 2, fill: COLORS.progress } });
     this.escText = new Text({ text: 'ESC  PAUSE', style: { fontFamily: FONT_UI, fontSize: 11, fontWeight: '600', letterSpacing: 2, fill: COLORS.muted } });
-    for (const t of [this.comboText, this.comboLabel, this.waitText]) t.anchor.set(0.5);
+    this.countText = new Text({
+      text: '',
+      style: { fontFamily: FONT_DISPLAY, fontSize: 160, fontWeight: '900', fill: 0xffffff, padding: 32, dropShadow: shadow('#22e8ff', 28, 0.85) },
+    });
+    this.countLabel = new Text({
+      text: 'GET READY',
+      style: { fontFamily: FONT_DISPLAY, fontSize: 13, fontWeight: '700', letterSpacing: 8, fill: 0xc9c9ee, padding: 8, dropShadow: shadow('#8b5cff', 8, 0.9) },
+    });
+    this.countText.visible = false;
+    this.countLabel.visible = false;
+    for (const t of [this.comboText, this.comboLabel, this.waitText, this.countText, this.countLabel]) t.anchor.set(0.5);
     for (const t of [this.scoreText, this.accuracyText, this.escText]) t.anchor.set(1, 0);
     this.progressTrack.alpha = 0.06;
     this.progressFill.tint = COLORS.progress;
@@ -319,6 +337,8 @@ export class Renderer {
       this.progressFill,
       this.healthTrack,
       this.healthFill,
+      this.countText,
+      this.countLabel,
     );
 
     app.stage.addChild(this.backdrop, this.lanes, this.laneGuides, this.notesLayer, this.beamsLayer, this.keysLayer, this.hitLine, this.popupLayer, this.hud);
@@ -621,6 +641,27 @@ export class Renderer {
     const progress = duration > 0 ? Math.min(1, Math.max(0, frame.nowMs / duration)) : 0;
     this.progressFill.width = this.app.screen.width * progress;
     this.paintHealth(frame.health);
+    this.paintCount(frame.countdownMs);
+  }
+
+  /** The count before a paused run goes on: each number punches in on its tick and fades as the next one nears. */
+  private paintCount(leftMs: number): void {
+    const number = countNumber(leftMs);
+    const visible = number > 0;
+    this.countText.visible = visible;
+    this.countLabel.visible = visible;
+    if (!visible) {
+      this.shownCount = 0;
+      return;
+    }
+    if (number !== this.shownCount) {
+      this.shownCount = number;
+      this.countText.text = `${number}`;
+    }
+    const p = countBeatProgress(leftMs);
+    const pop = Math.min(1, p / 0.2);
+    this.countText.scale.set(1 + 0.4 * (1 - pop) ** 3);
+    this.countText.alpha = Math.min(1, p / 0.06) * (p > 0.7 ? 1 - ((p - 0.7) / 0.3) * 0.8 : 1);
   }
 
   /** The survival health bar under the song line. Its colour warns as it runs low. */
@@ -664,6 +705,10 @@ export class Renderer {
     this.comboText.position.set(width / 2, this.hitY * 0.27);
     this.comboLabel.position.set(width / 2, this.hitY * 0.27 + comboSize * 0.62);
     this.waitText.position.set(width / 2, this.hitY - 40);
+    const countSize = Math.round(Math.min(180, Math.max(88, this.hitY * 0.3)));
+    if (this.countText.style.fontSize !== countSize) this.countText.style.fontSize = countSize;
+    this.countText.position.set(width / 2, this.hitY * 0.56);
+    this.countLabel.position.set(width / 2, this.hitY * 0.56 + countSize * 0.62);
     this.scoreText.position.set(width - 30, 18);
     this.accuracyText.position.set(width - 30, 54);
     this.escText.position.set(width - 30, 80);
