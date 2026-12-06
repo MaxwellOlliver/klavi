@@ -250,6 +250,12 @@ export function SongSelect({ game, onEdit, active }: Props) {
         ref={listRef}
         className={`ss-list ${layout.moreAbove ? 'ss-list-fade-top' : ''} ${layout.moreBelow ? 'ss-list-fade-bottom' : ''}`}
         onWheel={onWheel}
+        // A click takes focus from the search as usual but doesn't give it to the row: the keys work from the window,
+        // and isTyping counts a focused listbox as typing, which stopped ↑ ↓, Enter and the computer-keyboard piano.
+        onMouseDown={(e) => {
+          e.preventDefault();
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        }}
         role="listbox"
         aria-label="Songs"
       >
