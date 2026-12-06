@@ -10,10 +10,12 @@ import {
   docFromMap,
   emptyDoc,
   mapFromDoc,
+  meterOf,
   moveClip,
   moveNotes,
   movePress,
   partForHand,
+  pickupMeterOf,
   quantizeNotes,
   recordPedal,
   resizeNotes,
@@ -21,6 +23,7 @@ import {
   setColors,
   setCover,
   setDifficulty,
+  setMeter,
   setPressEdge,
   setTempo,
   splitClip,
@@ -305,5 +308,54 @@ describe('editing pedal presses', () => {
     expect(deletePress(doc, 0).pedal).toEqual([span(960, 480)]);
     expect(deletePress(deletePress(doc, 1), 0).pedal).toEqual([]);
     expect(deletePress(doc, 5)).toBe(doc);
+  });
+});
+
+describe('time signature', () => {
+  // Like Chopin's Op. 9 No. 2: an eighth-note pickup bar, then 12/8.
+  const nocturne = (): EditorDoc => ({
+    ...emptyDoc(),
+    ppq: 384,
+    meters: [
+      { tick: 0, meter: [1, 8] },
+      { tick: 192, meter: [12, 8] },
+    ],
+  });
+
+  it('is the meter after a pickup bar', () => {
+    expect(meterOf(nocturne())).toEqual([12, 8]);
+    expect(pickupMeterOf(nocturne())).toEqual([1, 8]);
+    expect(meterOf(emptyDoc())).toEqual([4, 4]);
+    expect(pickupMeterOf(emptyDoc())).toBeNull();
+  });
+
+  it('changes the meter after a pickup bar and keeps the pickup', () => {
+    const doc = { ...nocturne(), meters: [...nocturne().meters, { tick: 192 + 2304 * 8, meter: [6, 8] as const }] };
+    const changed = setMeter(doc, 9, 8);
+    expect(changed.meters).toEqual([
+      { tick: 0, meter: [1, 8] },
+      { tick: 192, meter: [9, 8] },
+      { tick: 192 + 2304 * 8, meter: [6, 8] }, // later changes stay
+    ]);
+    expect(meterOf(changed)).toEqual([9, 8]);
+    expect(meterOf(setMeter(changed, 12, 8))).toEqual([12, 8]);
+  });
+
+  it('starts a meter at tick 0 when its bars are no longer than the pickup', () => {
+    const doc = nocturne();
+    // A 2/16 bar is as long as the 1/8 pickup, which can't stay a pickup.
+    expect(setMeter(doc, 2, 16).meters).toEqual([{ tick: 0, meter: [2, 16] }]);
+    expect(meterOf(setMeter(doc, 2, 16))).toEqual([2, 16]);
+  });
+
+  it('sets the first meter of a map without a pickup, as before', () => {
+    expect(setMeter(emptyDoc(), 3, 4).meters).toEqual([{ tick: 0, meter: [3, 4] }]);
+    // A full first bar before a change isn't a pickup.
+    const doc = { ...emptyDoc(), meters: [{ tick: 0, meter: [4, 4] as const }, { tick: 3840, meter: [3, 4] as const }] };
+    expect(meterOf(doc)).toEqual([4, 4]);
+    expect(setMeter(doc, 6, 8).meters).toEqual([
+      { tick: 0, meter: [6, 8] },
+      { tick: 3840, meter: [3, 4] },
+    ]);
   });
 });

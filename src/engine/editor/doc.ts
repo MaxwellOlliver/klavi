@@ -14,6 +14,7 @@ import {
 } from '../map/types';
 import { replacePedal } from '../map/pedal';
 import type { MapTone } from '../map/tone';
+import { pickupTicks } from './grid';
 
 /**
  * The editor's working copy of a map. Immutable: every edit returns a new doc,
@@ -325,13 +326,33 @@ export function setTempo(doc: EditorDoc, bpm: number): EditorDoc {
 
 const FOUR_FOUR = [4, 4] as const;
 
+/**
+ * The meter the song is in, which the toolbar shows and edits: the first one,
+ * or after a pickup bar (see `pickupTicks`) the one after it.
+ */
 export function meterOf(doc: EditorDoc): readonly [number, number] {
-  return doc.meters[0]?.meter ?? FOUR_FOUR;
+  return doc.meters[pickupTicks(doc.meters, doc.ppq) > 0 ? 1 : 0]?.meter ?? FOUR_FOUR;
 }
 
+/** The pickup bar's meter, or null when the song starts on a full bar. */
+export function pickupMeterOf(doc: EditorDoc): readonly [number, number] | null {
+  return pickupTicks(doc.meters, doc.ppq) > 0 ? doc.meters[0]!.meter : null;
+}
+
+/**
+ * Set the song's meter (see `meterOf`). A pickup bar stays as it is, unless the
+ * new bars are no longer than it: then it can't be a pickup any more, and the
+ * new meter starts at tick 0. Later meter changes stay.
+ */
 export function setMeter(doc: EditorDoc, beats: number, unit: number): EditorDoc {
   const meter = [clamp(Math.round(beats), 1, 32), unit] as const;
-  const [, ...rest] = doc.meters;
+  const pickup = pickupTicks(doc.meters, doc.ppq);
+  if (pickup > 0) {
+    const [first, , ...rest] = doc.meters;
+    const meters = [first!, { tick: pickup, meter }, ...rest];
+    if (pickupTicks(meters, doc.ppq) === pickup) return { ...doc, meters };
+  }
+  const [, ...rest] = doc.meters.slice(pickup > 0 ? 1 : 0);
   return { ...doc, meters: [{ tick: 0, meter }, ...rest] };
 }
 
