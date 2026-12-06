@@ -76,10 +76,10 @@ src/
   state/store.ts          zustand vanilla store (settings persist to localStorage)
   state/songLibrary.ts    the songs song select lists (imports kept in IndexedDB)
   app/                    React shell
-    App.tsx               top bar, Play / Studio
+    App.tsx               top bar; the URL hash picks Play, Studio or a map in the editor
     components/           reusable UI: Base UI controls, knob, modal, icons, sound picker
-    hooks/                store bindings (useKlavi, useMaps, …)
-    lib/                  helpers without React: formatting, note names, song and cover files
+    hooks/                store bindings (useKlavi, useMaps, …) and useRoute
+    lib/                  helpers without React: routes, formatting, note names, song and cover files
     features/
       play/               game stage, song select, pause menu, results
       keyboard/           keyboard range setup and fit line
@@ -90,6 +90,7 @@ src/
 
 Design rules the code follows:
 
+- **Places have URLs, runs don't.** The hash names where you are (`#/`, `#/studio`, `#/studio/<map id>`), so Back, Forward and reload work. A run has no URL, and Back during one pauses it instead of leaving.
 - **React never renders during play.** The game loop runs on Pixi's ticker. Score, combo and judgments are drawn in the canvas, and React only shows menus, overlays and results.
 - **One song clock.** `TransportClock` advances with `performance.now()`, the same timebase as MIDI and key event timestamps. `toCtxTime()` maps song time onto the AudioContext clock through `getOutputTimestamp()`, so accompaniment is *heard* on time.
 - **Hits are judged on input timestamps**, never on frame time.

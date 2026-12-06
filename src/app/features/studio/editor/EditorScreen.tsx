@@ -5,7 +5,7 @@ import { mapFromDoc } from '@/engine/editor/doc';
 import { Editor } from '@/engine/editor/Editor';
 import type { KlaviMap } from '@/engine/map/types';
 import { editorStore } from '@/state/editorStore';
-import { loadMapAudio, mapStore, openMap, saveMap, saveMapAudio } from '@/state/mapLibrary';
+import { loadMapAudio, mapStore, saveMap, saveMapAudio } from '@/state/mapLibrary';
 import { klaviStore } from '@/state/store';
 import { Icon } from '@/app/components/icons';
 import { ToolButton } from '@/app/components/ToolButton';
@@ -13,6 +13,7 @@ import { useEditor } from '@/app/hooks/useEditor';
 import { useKlavi } from '@/app/hooks/useKlavi';
 import { isCoverFile } from '@/app/lib/coverImage';
 import { downloadPackage } from '@/app/lib/download';
+import { navigate } from '@/app/lib/routes';
 import { tileFor } from '@/app/lib/tiles';
 import { AudioLane } from './AudioLane';
 import { ContextBar } from './ContextBar';
@@ -186,7 +187,7 @@ function EditorHeader(props: {
 
   return (
     <header className="ed-head">
-      <button className="ed-back" onClick={() => openMap(null)}>
+      <button className="ed-back" onClick={() => navigate({ name: 'studio' })}>
         <BackIcon />
         Studio
       </button>

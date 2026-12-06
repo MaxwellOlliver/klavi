@@ -2,39 +2,33 @@ import { useCallback, useEffect, useState } from 'react';
 import type { DecodedAudio } from '@/engine/editor/AudioSource';
 import type { Game } from '@/engine/Game';
 import type { KlaviMap } from '@/engine/map/types';
-import { createMap, loadMaps, openMap, saveMapAudio } from '@/state/mapLibrary';
+import { createMap, loadMaps, saveMapAudio } from '@/state/mapLibrary';
 import { loadLibrary, setStudioSong } from '@/state/songLibrary';
 import { GameStage } from './features/play/GameStage';
+import { isRunStatus } from './features/play/useRunBackGuard';
 import { SettingsScreen } from './features/settings/SettingsScreen';
 import { EditorScreen } from './features/studio/editor/EditorScreen';
 import { StudioLibrary } from './features/studio/StudioLibrary';
 import { useKlavi } from './hooks/useKlavi';
 import { useMaps } from './hooks/useMaps';
+import { useRoute } from './hooks/useRoute';
 import type { AudioFile } from './lib/download';
-
-type Screen = 'play' | 'studio';
-
-const SCREEN_KEY = 'klavi.screen.v1';
-
-function loadScreen(): Screen {
-  try {
-    const stored = globalThis.localStorage?.getItem(SCREEN_KEY);
-    return stored === 'studio' || stored === 'create' ? 'studio' : 'play'; // 'create' was Studio's old name
-  } catch {
-    return 'play';
-  }
-}
+import { navigate, routeHash } from './lib/routes';
 
 export function App() {
   const [game, setGame] = useState<Game | null>(null);
-  const [screen, setScreenState] = useState<Screen>(loadScreen);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The URL says where we are (lib/routes.ts): Play, Studio's library, or a map in the editor.
+  const route = useRoute();
+  const screen = route.name === 'play' ? 'play' : 'studio';
   // While a song runs (or its sound loads) the game takes the whole window.
-  const inRun = useKlavi((s) => s.status === 'playing' || s.status === 'paused' || s.status === 'finished' || s.status === 'loading-audio');
+  const inRun = useKlavi((s) => isRunStatus(s.status));
   const settingUp = useKlavi((s) => s.rangeSetup !== null);
   const mapsLoaded = useMaps((s) => s.loaded);
-  const openId = useMaps((s) => s.openId);
-  const editing = screen === 'studio' && mapsLoaded && openId !== null;
+  const mapId = route.name === 'editor' ? route.mapId : null;
+  const mapExists = useMaps((s) => mapId !== null && s.maps.some((m) => m.id === mapId));
+  const editorId = mapsLoaded && mapExists ? mapId : null;
+  const editing = editorId !== null;
   // The editor has its own header, and a running song takes the whole window: no top bar then.
   const fullScreen = (screen === 'play' && inRun) || editing;
 
@@ -46,31 +40,23 @@ export function App() {
   useEffect(() => {
     if (settingUp) setSettingsOpen(false);
   }, [settingUp]);
-
-  const setScreen = useCallback(
-    (next: Screen) => {
-      if (next === screen) return;
-      setScreenState(next);
-      try {
-        globalThis.localStorage?.setItem(SCREEN_KEY, next);
-      } catch {
-        // fine: starts on Play next time
-      }
-    },
-    [screen],
-  );
+  // Keep the URL honest without adding history: an unknown map (deleted, or a link from another
+  // browser, since maps live in this one) is the library, and an odd hash is written the usual way.
+  useEffect(() => {
+    if (mapId !== null && mapsLoaded && !mapExists) navigate({ name: 'studio' }, { replace: true });
+    else if (window.location.hash !== '' && window.location.hash !== routeHash(route)) navigate(route, { replace: true });
+  }, [route, mapId, mapsLoaded, mapExists]);
 
   /** "Edit in Studio": a copy of the song (and its recording) becomes a new map, opened in the editor. */
   const editSong = async (map: KlaviMap, audio: AudioFile | null) => {
     const entry = await createMap(map);
     if (audio) await saveMapAudio(entry.id, audio); // before the editor opens and looks for it
-    openMap(entry.id);
-    setScreen('studio');
+    navigate({ name: 'editor', mapId: entry.id });
   };
 
   const playSong = (map: KlaviMap, audio: DecodedAudio | null, mapId: string) => {
     setStudioSong(map, audio, mapId);
-    setScreen('play');
+    navigate({ name: 'play' });
   };
 
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -82,7 +68,7 @@ export function App() {
           <div className="logo">KLAVI</div>
           <nav className="nav" role="tablist" aria-label="Screens">
             {(['play', 'studio'] as const).map((s) => (
-              <button key={s} role="tab" aria-selected={screen === s} className={`nav-item ${screen === s ? 'nav-item-on' : ''}`} onClick={() => setScreen(s)}>
+              <button key={s} role="tab" aria-selected={screen === s} className={`nav-item ${screen === s ? 'nav-item-on' : ''}`} onClick={() => navigate({ name: s })}>
                 {s === 'play' ? 'Play' : 'Studio'}
               </button>
             ))}
@@ -95,8 +81,8 @@ export function App() {
       )}
       {screen === 'play' ? (
         <GameStage game={game} onGame={setGame} onEdit={(map, audio) => void editSong(map, audio)} covered={settingsOpen} />
-      ) : editing ? (
-        <EditorScreen key={openId} mapId={openId} onPlay={playSong} />
+      ) : editorId !== null ? (
+        <EditorScreen key={editorId} mapId={editorId} onPlay={playSong} />
       ) : (
         <StudioLibrary />
       )}
