@@ -1,6 +1,6 @@
 import { Popover } from '@base-ui/react/popover';
 import { useEffect, useRef, useState } from 'react';
-import { bpmOf, MAX_BPM, meterOf, MIN_BPM } from '@/engine/editor/doc';
+import { bpmOf, MAX_BPM, meterOf, MIN_BPM, pickupMeterOf } from '@/engine/editor/doc';
 import type { Editor } from '@/engine/editor/Editor';
 import { SNAP_CHOICES, type SnapDivision } from '@/engine/editor/grid';
 import { updateEditorPrefs, type HandChoice } from '@/state/editorStore';
@@ -124,6 +124,7 @@ const FOUR_FOUR = [4, 4] as const;
 function MetronomeButton({ editor, on }: { editor: Editor | null; on: boolean }) {
   const bpm = useEditor((s) => (s.doc ? bpmOf(s.doc) : 120));
   const [beats, unit] = useEditor((s) => (s.doc ? meterOf(s.doc) : FOUR_FOUR));
+  const pickup = useEditor((s) => (s.doc ? pickupMeterOf(s.doc) : null));
   const tempoChanges = useEditor((s) => (s.doc?.tempo.length ?? 1) - 1);
   const taps = useEditor((s) => s.taps);
   const volume = useEditor((s) => s.prefs.metronomeVolume);
@@ -192,6 +193,11 @@ function MetronomeButton({ editor, on }: { editor: Editor | null; on: boolean })
                 <Select ariaLabel="Beat unit" className="ed-narrow" value={unit} options={UNITS} onChange={(u: number) => editor?.setMeter(beats, u)} disabled={!editor} />
               </div>
             </div>
+            {pickup && (
+              <p className="hint">
+                The song starts with a {pickup[0]}/{pickup[1]} pickup bar. The time signature is the one after it, and changing it keeps the pickup.
+              </p>
+            )}
             <Slider label="Metronome volume" value={volume} min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => updateEditorPrefs({ metronomeVolume: v })} />
             <Toggle label="Count-in" description="One bar of clicks before recording starts" checked={countIn} onChange={(v) => updateEditorPrefs({ countIn: v })} />
             {tempoChanges > 0 && (

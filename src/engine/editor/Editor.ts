@@ -456,7 +456,7 @@ export class Editor {
     }
     if (this.clock) this.stop();
     const fromMs = this.startMs;
-    const countInMs = this.prefs.countIn ? this.barLengthBefore(fromMs) : 0;
+    const countInMs = this.prefs.countIn ? this.countInBefore(fromMs) : 0;
     const fromTick = Math.max(0, Math.round(this.tempo.msToTick(fromMs)));
     const down = this.pedalDown;
     this.recording = { fromMs, take: [], open: new Map(), pedal: { fromTick, spans: [], downTick: down ? fromTick : null }, pedalUsed: down };
@@ -1521,19 +1521,18 @@ export class Editor {
     );
   }
 
+  /** The metronome's clicks: grid beats, accented on bar lines (but not a pickup's, which is an upbeat). */
   private readonly beats: BeatSource = (fromMs, toMs, visit) => {
-    const { tempo } = this;
-    this.grid.forEachLine(tempo.msToTick(fromMs), tempo.msToTick(toMs), 0, (tick, kind) => {
+    const { tempo, grid } = this;
+    grid.forEachLine(tempo.msToTick(fromMs), tempo.msToTick(toMs), 0, (tick, kind, bar) => {
       const ms = tempo.tickToMs(tick);
-      if (ms >= fromMs && ms < toMs) visit(ms, kind === 'bar');
+      if (ms >= fromMs && ms < toMs) visit(ms, kind === 'bar' && !(bar.index === 0 && grid.pickupEnd > 0));
     });
   };
 
-  /** Length of the bar that ends at `ms` (for the count-in). */
-  private barLengthBefore(ms: number): number {
-    const tick = this.tempo.msToTick(ms);
-    const bar = this.grid.barAt(tick - 1);
-    return ms - this.tempo.tickToMs(tick - bar.beatTicks * bar.beats);
+  /** How long a one-bar count-in into `ms` lasts (see `MeterGrid.countInStart`). */
+  private countInBefore(ms: number): number {
+    return ms - this.tempo.tickToMs(this.grid.countInStart(this.tempo.msToTick(ms)));
   }
 
   private selectedNotes(): EditorNote[] {

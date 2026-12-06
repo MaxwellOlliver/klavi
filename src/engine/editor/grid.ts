@@ -48,12 +48,39 @@ const DEFAULT_METER = [4, 4] as const;
 /** Grid positions closer than this (in ticks) are the same position. */
 const EPSILON = 1e-6;
 
+/** Length of one bar of `meter`, in ticks. */
+export function barTicksOf(meter: readonly [number, number], ppq: number): number {
+  return ((ppq * 4) / meter[1]) * meter[0];
+}
+
+/**
+ * Where the map's pickup bar ends (the song's first downbeat), or 0 when it
+ * has none. A pickup is a first bar shorter than the bars after it: the meter
+ * changes at or before the end of the first bar, earlier than a bar of the new
+ * meter would end (a 1/8 bar at tick 0, then 12/8 from tick 192). `meters`
+ * sorted by tick, the first at 0.
+ */
+export function pickupTicks(meters: readonly MeterPoint[], ppq: number): number {
+  const [first, next] = meters;
+  if (!first || !next || first.tick !== 0) return 0;
+  const end = next.tick;
+  return end > 0 && end <= barTicksOf(first.meter, ppq) + EPSILON && end < barTicksOf(next.meter, ppq) - EPSILON ? end : 0;
+}
+
 /**
  * Bars and beats over a map's meter changes. Bar 0 starts at tick 0. Ticks
- * before 0 continue the first meter backwards, so a count-in has beats too.
+ * before 0 continue the song's meter backwards (the first meter, or the one
+ * after a pickup bar), so a count-in has the song's beats too. Those bars line
+ * up with the song's first downbeat, so with a pickup the bar right before
+ * tick 0 is short by the pickup's length and the count-in's beats fall on the
+ * song's pulse.
  */
 export class MeterGrid {
   private readonly segments: MeterSegment[];
+  /** The song's meter: the bars before tick 0 continue it backwards from its first downbeat. */
+  private readonly lead: MeterSegment;
+  /** Where the pickup bar ends (the first downbeat), 0 without one. Bar 0 is the pickup when there's one. */
+  readonly pickupEnd: number;
 
   constructor(
     meters: readonly MeterPoint[],
@@ -66,18 +93,22 @@ export class MeterGrid {
     }
     if (!byTick.has(0)) byTick.set(0, byTick.size > 0 ? [...byTick.values()][0]! : DEFAULT_METER);
 
+    const points = [...byTick.entries()].sort((a, b) => a[0] - b[0]).map(([tick, meter]) => ({ tick, meter }));
     this.segments = [];
-    for (const [tick, [beats, den]] of [...byTick.entries()].sort((a, b) => a[0] - b[0])) {
+    for (const { tick, meter: [beats, den] } of points) {
       const beatTicks = (ppq * 4) / den;
       const prev = this.segments[this.segments.length - 1];
       // A meter change in the middle of a bar ends that bar early.
       const bar = prev ? prev.bar + Math.ceil((tick - prev.tick) / prev.barTicks - EPSILON) : 0;
       this.segments.push({ tick, bar, barTicks: beatTicks * beats, beatTicks, beats });
     }
+    this.pickupEnd = pickupTicks(points, ppq);
+    this.lead = this.segments[this.pickupEnd > 0 ? 1 : 0]!;
   }
 
   /** The bar containing `tick`. */
   barAt(tick: number): Bar {
+    if (tick < -EPSILON) return this.leadBar(Math.min(-1, Math.floor((tick - this.lead.tick) / this.lead.barTicks + EPSILON)));
     const i = this.segmentIndex(tick);
     const seg = this.segments[i]!;
     const offset = Math.floor((tick - seg.tick) / seg.barTicks + EPSILON);
@@ -90,6 +121,21 @@ export class MeterGrid {
     const rel = tick - bar.startTick;
     const beat = Math.floor(rel / bar.beatTicks + EPSILON);
     return { bar: bar.index + 1, beat: beat + 1, ticks: Math.max(0, rel - beat * bar.beatTicks) };
+  }
+
+  /**
+   * Where a one-bar count-in into `tick` starts: a full bar of the bar before
+   * it. Into a pickup bar (or the downbeat right after it) it's a bar of the
+   * song's meter instead, starting on the bar line nearest a full bar back, so
+   * the pickup takes its place in a counted bar: a short pickup finishes the
+   * count-in's bar, a long one gets a whole bar of count before its own.
+   */
+  countInStart(tick: number): number {
+    const before = this.barAt(tick - 1);
+    if (this.pickupEnd === 0 || before.index > 0) return tick - before.beatTicks * before.beats;
+    const { tick: downbeat, barTicks } = this.lead;
+    const bars = 1 + Math.max(0, Math.floor((downbeat - tick) / barTicks + 0.5));
+    return downbeat - bars * barTicks;
   }
 
   /**
@@ -130,6 +176,7 @@ export class MeterGrid {
   }
 
   private nextBar(bar: Bar): Bar {
+    if (bar.endTick < -EPSILON) return this.leadBar(bar.index + 1);
     const i = this.segmentIndex(bar.endTick);
     const seg = this.segments[i]!;
     return this.bar(i, Math.round((bar.endTick - seg.tick) / seg.barTicks));
@@ -141,6 +188,13 @@ export class MeterGrid {
     const next = this.segments[segmentIndex + 1];
     const endTick = next && offset >= 0 ? Math.min(startTick + seg.barTicks, next.tick) : startTick + seg.barTicks;
     return { index: seg.bar + offset, startTick, endTick, beatTicks: seg.beatTicks, beats: seg.beats };
+  }
+
+  /** A bar before tick 0, counted back from the song's first downbeat (bar -1 ends at tick 0). */
+  private leadBar(index: number): Bar {
+    const { tick, barTicks, beatTicks, beats } = this.lead;
+    const startTick = tick + index * barTicks;
+    return { index, startTick, endTick: Math.min(startTick + barTicks, 0), beatTicks, beats };
   }
 
   private segmentIndex(tick: number): number {
