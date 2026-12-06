@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import { sharedAudioEngine } from '../engine/audio/AudioEngine';
 import { decodeAudioFile, type DecodedAudio } from '../engine/editor/AudioSource';
 import { bachPreludeDemo } from '../engine/map/demo';
+import { chopinNocturneOp9No2 } from '../engine/map/songs/chopinNocturne';
 import type { KlaviMap } from '../engine/map/types';
 import { parseKlaviMap } from '../engine/map/validate';
 import { prefixRange, withStore } from './db';
@@ -46,7 +47,10 @@ const AUDIO_PREFIX = 'song-audio:';
 const SELECTED_KEY = 'klavi.selected.v1';
 const STUDIO_ID = 'studio';
 
-const BUNDLED: LibrarySong[] = [{ id: 'bundled:bach-bwv846', map: bachPreludeDemo(), origin: 'bundled', addedAt: 0 }];
+const BUNDLED: LibrarySong[] = [
+  { id: 'bundled:bach-bwv846', map: bachPreludeDemo(), origin: 'bundled', addedAt: 0 },
+  { id: 'bundled:chopin-op9-no2', map: chopinNocturneOp9No2(), origin: 'bundled', addedAt: 0 },
+];
 
 function loadSelected(): string {
   try {

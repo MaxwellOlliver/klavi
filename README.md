@@ -69,6 +69,7 @@ src/
       importMidi.ts       .mid → map (hand split heuristics, sustain pedal)
       pedal.ts            sustain pedal spans: merge, replace a stretch, ticks → ms
       demo.ts             Bach, Prelude in C BWV 846, bars 1–11
+      songs/              bundled maps made from MIDI files (Chopin, Nocturne Op. 9 No. 2)
     render/
       Renderer.ts         PixiJS neon playfield, pooled sprites, HUD drawn in canvas
       keyboardLayout.ts   key geometry, range → displayed octaves
@@ -113,6 +114,18 @@ Grades: SS = 100%, S ≥ 95% with no misses, A ≥ 90%, B ≥ 80%, C ≥ 70%, el
 
 Personal bests come only from Normal or Survival runs at 100% speed or faster. Each song keeps one per hand choice (Left, Right, Both), shown in song select with its grade on the song's row. Slower and Practice runs count as plays and show as your last practice run. A failed Survival run counts as a play only, and Auto play isn't recorded. Bests follow a song's notes, not its file: re-importing a song keeps its best, and editing its notes starts a new one.
 
+## Bundled songs
+
+| Song | Source | License |
+|---|---|---|
+| J. S. Bach, Prelude in C major, BWV 846 (bars 1–11) | Written for Klavi | Public domain |
+| Frédéric Chopin, Nocturne in E♭ major, Op. 9 No. 2 | [Mutopia Project, piece 1590](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1590), maintained by Renato Biolcati Rinaldi, from the G. Schirmer edition (1881) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+
+The nocturne's map (`src/engine/map/songs/chopin-nocturne-op9-no2.klavi.json`) was made from Mutopia's MIDI file and is shared under CC BY-SA 3.0 like its source. Changes from the source:
+- the pickup has a bar of its own;
+- the dynamics, which the file keeps as channel volume, became note velocities;
+- a sustain pedal was added (the file has none).
+
 ## Not in the spike yet
 
 - Calibration screen (an input-offset slider stands in for now)
@@ -120,7 +133,7 @@ Personal bests come only from Normal or Survival runs at 100% speed or faster. E
 - Per-part instruments for accompaniment (every part plays on the one chosen sound)
 - `AudioTrackClock` (a clock that follows the audio file): the transport stays the master and the recording is scheduled on it
 - A player profile
-- More bundled songs: the library ships with the Bach demo, and you can import `.mid` files
+- More bundled songs: the library ships with the Bach demo and Chopin's Nocturne Op. 9 No. 2, and you can import `.mid` files
 
 ## Studio (map editor)
 
