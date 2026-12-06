@@ -130,40 +130,61 @@
   margin-top: 18px;
 }
 
-.ss-mode {
-  margin-top: 28px;
+/* A run's options: mode, hands and speed on one row of icons (it fits the panel's narrowest, 422px), the mode's hint under it. */
+.ss-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 16px;
+  margin-top: 26px;
 }
 
-.ss-mode .label-k {
+/* The hands are drawn in the song's hand colours, faded until chosen. */
+.ss-hands .ich-opt svg {
+  opacity: 0.5;
+}
+
+.ss-hands .ich-opt:hover svg,
+.ss-hands .ich-opt-on svg {
+  opacity: 1;
+}
+
+.ss-speed .label-k {
   margin-bottom: 8px;
 }
 
+/* The speed stepper in a box the height of the icon rows beside it. */
+.ss-speed .stepper {
+  gap: 4px;
+  height: 42px;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ss-speed .stepper-arrow {
+  height: 100%;
+  padding: 0 6px;
+}
+
 .ss-mode-hint {
-  max-width: 460px;
-  min-height: 2.9em; /* two lines, so the options below don't jump between modes */
-  margin: 8px 0 0;
+  min-height: 1.45em;
+  margin: 10px 0 0;
   font-size: 13px;
   line-height: 1.45;
   color: var(--text-faint);
 }
 
-.ss-opts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 40px;
-  margin-top: 18px;
-}
-
-.opt .label-k {
-  margin-bottom: 8px;
+.ss-mode-hint-preview {
+  color: var(--text-muted);
 }
 
 .ss-actions {
   display: flex;
   align-items: center;
   gap: 26px;
-  margin-top: 38px;
+  margin-top: 30px;
 }
 
 .ss-listhead {

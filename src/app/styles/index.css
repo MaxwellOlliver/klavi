@@ -10,6 +10,7 @@
 @import './components/fields.css';
 @import './components/toggle.css';
 @import './components/choices.css';
+@import './components/icon-choices.css';
 @import './components/stepper.css';
 @import './components/kbd.css';
 @import './components/difficulty-bars.css';

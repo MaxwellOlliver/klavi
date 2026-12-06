@@ -1,0 +1,63 @@
+/* IconChoices (components/IconChoices.tsx): one choice out of a few, as icons; the chosen one's name sits by the label. */
+
+.ich-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+  white-space: nowrap;
+}
+
+.ich-name {
+  color: #fff;
+}
+
+.ich-name-preview {
+  color: var(--text-muted);
+}
+
+.ich-row {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ich-opt {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.ich-opt:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.ich-opt-on,
+.ich-opt-on:hover {
+  background: rgba(139, 92, 255, 0.26);
+  color: #fff;
+}
+
+.ich-opt:focus-visible {
+  outline-offset: 1px;
+}
+
+.ich-opt svg {
+  display: block;
+  transition: opacity 0.15s;
+}

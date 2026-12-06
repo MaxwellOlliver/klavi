@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type WheelEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type WheelEvent } from 'react';
 import { soundInfo, type SoundId } from '@/engine/audio/sounds';
 import type { Game } from '@/engine/Game';
 import { isTyping } from '@/engine/input/keyboardInput';
@@ -9,11 +9,12 @@ import { mapFingerprint } from '@/engine/map/fingerprint';
 import { songDifficulty } from '@/engine/map/songStats';
 import type { Difficulty, KlaviMap } from '@/engine/map/types';
 import { keyCount } from '@/engine/range/keyRange';
+import { handColors } from '@/engine/render/noteColors';
 import { recordKey } from '@/state/bests';
 import { addSong, ensureSongAudio, libraryStore, removeSong, selectSong, songAudioFile, type LibrarySong } from '@/state/songLibrary';
 import { updateSettings } from '@/state/store';
-import { Choices } from '@/app/components/Choices';
 import { DifficultyBars } from '@/app/components/DifficultyBars';
+import { IconChoices } from '@/app/components/IconChoices';
 import { SearchIcon, UploadIcon } from '@/app/components/icons';
 import { Kbd } from '@/app/components/Kbd';
 import { Stepper } from '@/app/components/Stepper';
@@ -27,6 +28,7 @@ import { readSongFile, SONG_FILE_ACCEPT } from '@/app/lib/songFiles';
 import { colorsFor, tileFor } from '@/app/lib/tiles';
 import { KeyboardFit } from '@/app/features/keyboard/KeyboardFit';
 import { useActiveKeyboard } from '@/app/features/keyboard/useActiveKeyboard';
+import { HandsIcon, ModeIcon } from './RunIcons';
 import { LIST_METRICS, songListLayout } from './songListLayout';
 
 interface Props {
@@ -48,18 +50,15 @@ interface SongStats {
   sound: SoundId | null;
 }
 
-const HANDS: { value: HandSelection; label: string }[] = [
-  { value: 'L', label: 'Left' },
-  { value: 'R', label: 'Right' },
-  { value: 'both', label: 'Both' },
-];
+const HANDS = (['L', 'R', 'both'] as const).map((value) => ({ value, label: { L: 'Left', R: 'Right', both: 'Both' }[value], icon: <HandsIcon hands={value} /> }));
 
-const MODES: { value: PlayMode; label: string }[] = PLAY_MODES.map((value) => ({ value, label: MODE_NAMES[value] }));
+const MODES = PLAY_MODES.map((value) => ({ value, label: MODE_NAMES[value], icon: <ModeIcon mode={value} /> }));
 
+/** One line each: the mode's icon and name say the rest. */
 const MODE_HINTS: Record<PlayMode, string> = {
-  practice: 'Waits at each chord until you play it. For learning, so it never sets a personal best.',
-  normal: 'The song plays on whatever you do. At 100% speed or faster it can set a personal best.',
-  survival: 'Like Normal, with a health bar: misses drain it, good hits refill it, and the run fails when it empties.',
+  practice: 'Waits at each chord until you play it. Never sets a personal best.',
+  normal: 'The song plays on whatever you do. At 100% or faster it can set a best.',
+  survival: 'Like Normal, but misses drain your health, and an empty bar fails.',
   auto: 'Klavi plays your part so you can watch and listen. Not scored.',
 };
 
@@ -251,6 +250,12 @@ export function SongSelect({ game, onEdit, active }: Props) {
         ref={listRef}
         className={`ss-list ${layout.moreAbove ? 'ss-list-fade-top' : ''} ${layout.moreBelow ? 'ss-list-fade-bottom' : ''}`}
         onWheel={onWheel}
+        // A click takes focus from the search as usual but doesn't give it to the row: the keys work from the window,
+        // and isTyping counts a focused listbox as typing, which stopped ↑ ↓, Enter and the computer-keyboard piano.
+        onMouseDown={(e) => {
+          e.preventDefault();
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        }}
         role="listbox"
         aria-label="Songs"
       >
@@ -333,8 +338,11 @@ function SongDetail({
 }) {
   const settings = useKlavi((s) => s.settings);
   const previewing = useKlavi((s) => s.previewing);
+  /** The mode pointed at, whose hint shows until the pointer leaves. */
+  const [modePreview, setModePreview] = useState<PlayMode | null>(null);
   const { meta } = song.map;
   const license = LICENSE_LABELS[meta.license];
+  const handColor = handColors(meta.colors);
 
   return (
     <section className="ss-detail">
@@ -375,22 +383,16 @@ function SongDetail({
       <FitLine game={game} />
       <BestLine record={record} />
 
-      <div className="ss-mode">
-        <span className="label-k">Mode</span>
-        <Choices label="Mode" options={MODES} value={settings.mode} onChange={(mode) => updateSettings({ mode })} />
-        <p className="ss-mode-hint">{MODE_HINTS[settings.mode]}</p>
-      </div>
-
-      <div className="ss-opts">
-        <div className="opt">
-          <span className="label-k">Hands</span>
-          <Choices label="Hands" options={HANDS} value={settings.hands} onChange={(hands) => updateSettings({ hands })} />
-        </div>
-        <div className="opt">
+      {/* The hand icons take the colours of the song's falling notes. */}
+      <div className="ss-opts" style={{ '--hand-r': handColor.right, '--hand-l': handColor.left } as CSSProperties}>
+        <IconChoices label="Mode" options={MODES} value={settings.mode} onChange={(mode) => updateSettings({ mode })} onPreview={setModePreview} />
+        <IconChoices label="Hands" options={HANDS} value={settings.hands} onChange={(hands) => updateSettings({ hands })} className="ss-hands" />
+        <div className="ss-speed">
           <span className="label-k">Speed</span>
           <Stepper label="Speed" value={settings.rate} min={0.25} max={1.5} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(rate) => updateSettings({ rate })} />
         </div>
       </div>
+      <p className={`ss-mode-hint ${modePreview && modePreview !== settings.mode ? 'ss-mode-hint-preview' : ''}`}>{MODE_HINTS[modePreview ?? settings.mode]}</p>
 
       <div className="ss-actions">
         <button className="btn-play" onClick={onPlay} disabled={!game}>

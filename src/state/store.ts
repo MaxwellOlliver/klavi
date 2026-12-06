@@ -2,7 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import type { HandSelection } from '../engine/map/compile';
 import type { MidiDeviceInfo, MidiStatus } from '../engine/input/midiInput';
 import type { Grade, Judgment } from '../engine/judge/Judge';
-import { isPlayMode, type PlayMode } from '../engine/judge/modes';
+import type { PlayMode } from '../engine/judge/modes';
 import type { KeyRange } from '../engine/range/keyRange';
 import type { RangeSetupState } from '../engine/range/RangeSetup';
 import { DEFAULT_SOUND, isSoundId, type SoundId } from '../engine/audio/sounds';
@@ -114,9 +114,9 @@ export interface KlaviState {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  hands: 'R',
-  rate: 0.75,
-  mode: 'practice',
+  hands: 'both',
+  rate: 1,
+  mode: 'normal',
   scrollMs: 2200,
   inputOffsetMs: 0,
   liveSound: true,
@@ -126,15 +126,28 @@ export const DEFAULT_SETTINGS: Settings = {
 const SETTINGS_KEY = 'klavi.settings.v1';
 const KEYBOARDS_KEY = 'klavi.keyboards.v1';
 
+/**
+ * A run's options start every visit at their defaults, Normal with both hands
+ * at 100% (decided with the user): a choice lasts until the page is closed,
+ * and only the other settings are remembered.
+ */
+const SESSION_ONLY: readonly string[] = ['mode', 'hands', 'rate'] satisfies (keyof Settings)[];
+
+/** The settings worth storing: all but the run's options (and the old wait-mode switch, now Practice). */
+function remembered(settings: object): Record<string, unknown> {
+  const kept: Record<string, unknown> = { ...settings };
+  for (const key of [...SESSION_ONLY, 'waitMode']) delete kept[key];
+  return kept;
+}
+
 function loadSettings(): Settings {
   try {
     const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const { waitMode, ...stored } = JSON.parse(raw) as Partial<Settings> & { waitMode?: unknown };
-    const settings: Settings = { ...DEFAULT_SETTINGS, ...stored };
+    const stored = JSON.parse(raw) as unknown;
+    if (typeof stored !== 'object' || stored === null) return DEFAULT_SETTINGS;
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...(remembered(stored) as Partial<Settings>) };
     if (!isSoundId(settings.sound)) settings.sound = DEFAULT_SOUND; // a sound that's since been removed
-    // Wait mode used to be a switch; it's the practice mode now.
-    if (!isPlayMode(settings.mode)) settings.mode = waitMode === false ? 'normal' : 'practice';
     return settings;
   } catch {
     return DEFAULT_SETTINGS;
@@ -185,7 +198,7 @@ export function updateSettings(patch: Partial<Settings>): void {
   const settings = { ...klaviStore.getState().settings, ...patch };
   klaviStore.setState({ settings });
   try {
-    globalThis.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    globalThis.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(remembered(settings)));
   } catch {
     // Storage can be unavailable (private mode, quota); settings still apply for this session.
   }
