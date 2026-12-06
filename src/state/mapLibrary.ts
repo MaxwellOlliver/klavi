@@ -7,8 +7,8 @@ import { clearDraft, loadDraftAudio, loadDraftMap, type StoredAudio } from './ed
 
 /**
  * Studio's maps: each map and its audio file, kept in IndexedDB (`map:<id>`
- * and `map-audio:<id>`, since maps don't contain their audio). The map open
- * in the editor is remembered, so a reload comes back to it.
+ * and `map-audio:<id>`, since maps don't contain their audio). Which map is
+ * open in the editor is the app's URL (`#/studio/<id>`), not kept here.
  */
 
 export interface StudioMap {
@@ -24,36 +24,14 @@ export interface MapLibraryState {
   maps: StudioMap[];
   /** Maps have been read from storage. */
   loaded: boolean;
-  /** The map open in the editor, or null for the library. */
-  openId: string | null;
 }
 
 const MAP_PREFIX = 'map:';
 const AUDIO_PREFIX = 'map-audio:';
-const OPEN_KEY = 'klavi.studio.open.v1';
 
-function loadOpenId(): string | null {
-  try {
-    return globalThis.localStorage?.getItem(OPEN_KEY) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export const mapStore = createStore<MapLibraryState>()(() => ({ maps: [], loaded: false, openId: loadOpenId() }));
+export const mapStore = createStore<MapLibraryState>()(() => ({ maps: [], loaded: false }));
 
 const byRecent = (a: StudioMap, b: StudioMap) => b.updatedAt - a.updatedAt;
-
-/** Open a map in the editor, or go back to the library (null). */
-export function openMap(id: string | null): void {
-  mapStore.setState({ openId: id });
-  try {
-    if (id) globalThis.localStorage?.setItem(OPEN_KEY, id);
-    else globalThis.localStorage?.removeItem(OPEN_KEY);
-  } catch {
-    // Not remembered across reloads.
-  }
-}
 
 /** Read the maps from storage (once, at startup). Moves the editor's old single draft in first. */
 export async function loadMaps(): Promise<void> {
@@ -68,8 +46,7 @@ export async function loadMaps(): Promise<void> {
     const migrated = await migrateDraft();
     if (migrated) maps = [migrated];
   }
-  const { openId } = mapStore.getState();
-  mapStore.setState({ maps: maps.sort(byRecent), loaded: true, openId: openId && maps.some((m) => m.id === openId) ? openId : null });
+  mapStore.setState({ maps: maps.sort(byRecent), loaded: true });
 }
 
 /** A new map (empty unless `map` is given), kept and listed first. */
@@ -100,8 +77,7 @@ export async function duplicateMap(id: string): Promise<StudioMap | null> {
 }
 
 export async function deleteMap(id: string): Promise<void> {
-  mapStore.setState((s) => ({ maps: s.maps.filter((m) => m.id !== id) }));
-  if (mapStore.getState().openId === id) openMap(null);
+  mapStore.setState((s) => ({ maps: s.maps.filter((m) => m.id !== id) })); // open in the editor, it goes back to the library (App)
   try {
     await withStore('readwrite', (s) => s.delete(MAP_PREFIX + id));
     await withStore('readwrite', (s) => s.delete(AUDIO_PREFIX + id));

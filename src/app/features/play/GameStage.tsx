@@ -10,6 +10,7 @@ import { KeyboardSetupCard } from '@/app/features/keyboard/KeyboardSetup';
 import { PauseMenu } from './PauseMenu';
 import { Results } from './Results';
 import { SongSelect } from './SongSelect';
+import { useRunBackGuard } from './useRunBackGuard';
 
 interface Props {
   game: Game | null;
@@ -62,6 +63,9 @@ export function GameStage({ game, onGame, onEdit, covered }: Props) {
 
   // Song select covers the canvas: no need to draw it meanwhile.
   useEffect(() => game?.setRendering(!browsing), [game, browsing]);
+
+  // The browser's Back pauses a run, or ends it, instead of leaving Play.
+  useRunBackGuard(game);
 
   useEffect(() => {
     if (!game) return;

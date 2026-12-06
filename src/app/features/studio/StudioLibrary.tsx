@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { compileMap } from '@/engine/map/compile';
 import type { KlaviMap } from '@/engine/map/types';
-import { createMap, deleteMap, duplicateMap, loadMapAudio, openMap, saveMapAudio, type StudioMap } from '@/state/mapLibrary';
+import { createMap, deleteMap, duplicateMap, loadMapAudio, saveMapAudio, type StudioMap } from '@/state/mapLibrary';
 import { Choices } from '@/app/components/Choices';
 import { SearchIcon, UploadIcon } from '@/app/components/icons';
 import { useMaps } from '@/app/hooks/useMaps';
 import { downloadPackage } from '@/app/lib/download';
 import { formatDuration } from '@/app/lib/format';
+import { navigate } from '@/app/lib/routes';
 import { readSongFile, SONG_FILE_ACCEPT } from '@/app/lib/songFiles';
 import { editedLabel, tileFor } from '@/app/lib/tiles';
 
@@ -46,7 +47,7 @@ export function StudioLibrary() {
     return () => window.removeEventListener('click', close);
   }, [menuFor]);
 
-  const newMap = async () => openMap((await createMap()).id);
+  const newMap = async () => navigate({ name: 'editor', mapId: (await createMap()).id });
 
   const importFile = async (file: File) => {
     setError(null);
@@ -54,7 +55,7 @@ export function StudioLibrary() {
       const { map, audio } = await readSongFile(file);
       const entry = await createMap(map);
       if (audio) await saveMapAudio(entry.id, audio); // before the editor opens and looks for it
-      openMap(entry.id);
+      navigate({ name: 'editor', mapId: entry.id });
     } catch (err) {
       setError(`Couldn't open ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -152,9 +153,9 @@ export function StudioLibrary() {
                     className="map-card"
                     role="button"
                     tabIndex={0}
-                    onClick={() => openMap(entry.id)}
+                    onClick={() => navigate({ name: 'editor', mapId: entry.id })}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && e.target === e.currentTarget) openMap(entry.id);
+                      if (e.key === 'Enter' && e.target === e.currentTarget) navigate({ name: 'editor', mapId: entry.id });
                     }}
                   >
                     <div className="map-thumb" style={{ backgroundImage: tileFor(entry.id, entry.map.meta) }}>
