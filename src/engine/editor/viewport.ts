@@ -10,6 +10,10 @@ export const AUDIO_HEIGHT = 78;
 export const PEDAL_HEIGHT = 26;
 /** Top of the pedal lane. */
 export const PEDAL_TOP = RULER_HEIGHT + AUDIO_HEIGHT;
+/** Run events (Spotlight, Freestyle), between the pedal and the notes. */
+export const EVENTS_HEIGHT = 26;
+/** Top of the events lane. */
+export const EVENTS_TOP = PEDAL_TOP + PEDAL_HEIGHT;
 
 export const MIN_PX_PER_MS = 0.008;
 export const MAX_PX_PER_MS = 1.6;
@@ -18,7 +22,7 @@ export const MAX_ROW_HEIGHT = 30;
 /** How far before the song start the view can scroll (count-ins are drawn there). */
 export const LEAD_MS = 600;
 
-export type Region = 'corner' | 'ruler' | 'audio' | 'audio-label' | 'pedal' | 'pedal-label' | 'keys' | 'notes';
+export type Region = 'corner' | 'ruler' | 'audio' | 'audio-label' | 'pedal' | 'pedal-label' | 'events' | 'events-label' | 'keys' | 'notes';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -38,7 +42,7 @@ export class Viewport {
   scrollY = 0;
 
   get notesTop(): number {
-    return PEDAL_TOP + PEDAL_HEIGHT;
+    return EVENTS_TOP + EVENTS_HEIGHT;
   }
 
   get notesHeight(): number {
@@ -77,7 +81,8 @@ export class Viewport {
     const left = x < KEYS_WIDTH;
     if (y < RULER_HEIGHT) return left ? 'corner' : 'ruler';
     if (y < PEDAL_TOP) return left ? 'audio-label' : 'audio';
-    if (y < this.notesTop) return left ? 'pedal-label' : 'pedal';
+    if (y < EVENTS_TOP) return left ? 'pedal-label' : 'pedal';
+    if (y < this.notesTop) return left ? 'events-label' : 'events';
     return left ? 'keys' : 'notes';
   }
 

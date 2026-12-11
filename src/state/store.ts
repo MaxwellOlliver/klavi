@@ -57,6 +57,7 @@ export interface KeyboardProfile {
 }
 
 export interface Results {
+  /** The score: points with run events' multipliers (Spotlight doubles). Accuracy comes from plain points. */
   points: number;
   accuracy: number;
   grade: Grade;
@@ -66,6 +67,8 @@ export interface Results {
   extraNotes: number;
   /** Notes wait mode passed over because the keyboard can't play them. */
   skipped: number;
+  /** Notes played during Freestyle (never judged). */
+  freestyleNotes: number;
   rate: number;
   hands: HandSelection;
   /** The mode the run was played in. */

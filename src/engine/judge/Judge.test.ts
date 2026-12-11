@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { compileMap } from '../map/compile';
 import { bachPreludeDemo } from '../map/demo';
-import type { KlaviMap } from '../map/types';
+import { DEFAULT_WINDOWS } from './Judge';
+import type { KlaviMap, MapEvent } from '../map/types';
 import { gradeFor, Judge } from './Judge';
 
 /** 120 bpm, ppq 1000 → 1 tick = 0.5 ms. Notes at 0, 500 ms, and a chord at 1000 ms. */
-function chart() {
+function chart(events?: MapEvent[]) {
   const map: KlaviMap = {
     formatVersion: 1,
     meta: { title: 'test', license: 'original' },
@@ -29,8 +30,9 @@ function chart() {
       },
     ],
   };
+  if (events) map.events = events;
   const compiled = compileMap(map, 'both');
-  return { compiled, judge: new Judge(compiled.player, compiled.chordStartMs) };
+  return { compiled, judge: new Judge(compiled.player, compiled.chordStartMs, DEFAULT_WINDOWS, compiled.events) };
 }
 
 describe('Judge', () => {
@@ -131,6 +133,58 @@ describe('Judge', () => {
     for (const n of compiled.player) judge.press(n.note, n.timeMs);
     expect(judge.stats.counts.perfect).toBe(compiled.player.length);
     expect(gradeFor(judge.stats.accuracy, judge.stats.counts.miss)).toBe('SS');
+  });
+});
+
+describe('Judge with run events', () => {
+  // Ticks are half milliseconds: notes at 0 and 500 ms, and the chord at 1000 ms.
+  const spotlight: MapEvent = { kind: 'spotlight', tick: 900, durationTicks: 300 }; // 450–600 ms: the note at 500 ms
+  const freestyle: MapEvent = { kind: 'freestyle', tick: 1900, durationTicks: 1200 }; // 950–1550 ms: the chord
+
+  it('doubles the score of Spotlight notes, but not the points accuracy comes from', () => {
+    const { judge } = chart([spotlight]);
+    judge.press(60, 0); // perfect, 300
+    judge.press(62, 500); // perfect in the Spotlight, 300 × 2
+    expect(judge.stats).toMatchObject({ points: 600, score: 900, accuracy: 1 });
+    judge.press(64, 1000 + 75); // good, 100
+    expect(judge.stats).toMatchObject({ points: 700, score: 1000 });
+  });
+
+  it("doesn't judge Freestyle notes: a press plays one as written, and one never played just passes", () => {
+    const { judge } = chart([freestyle]);
+    judge.press(60, 0);
+    judge.press(62, 500);
+    const free = judge.press(64, 1010);
+    expect(free).toEqual({ playerIndex: 2, note: 64, judgment: null });
+    expect(judge.update(1300)).toEqual([]); // 67 was never played: no miss
+    expect(judge.stats).toMatchObject({ judged: 2, total: 2, combo: 2, skipped: 0, freestyleNotes: 1, accuracy: 1 });
+    expect(judge.stats.counts.miss).toBe(0);
+    expect(judge.finished).toBe(true);
+  });
+
+  it("counts the player's own Freestyle notes apart from extra notes", () => {
+    const { judge } = chart([freestyle]);
+    expect(judge.press(71, 1200)).toBeNull(); // during the Freestyle
+    expect(judge.press(71, 1600)).toBeNull(); // after it
+    expect(judge.stats).toMatchObject({ freestyleNotes: 1, extraNotes: 1 });
+  });
+
+  it("doesn't wait for a Freestyle chord in wait mode", () => {
+    const { judge } = chart([freestyle]);
+    judge.press(60, 0);
+    expect(judge.nextPendingChordStart()).toBe(500);
+    judge.press(62, 500);
+    expect(judge.nextPendingChordStart()).toBe(Number.POSITIVE_INFINITY);
+    expect([...judge.pendingChordNotes(new Set())]).toEqual([]);
+    expect(judge.press(64, 400, { waitMode: true })).toBeNull(); // nothing pending: not taken early as meh
+  });
+
+  it('still judges a note just after a Freestyle that a press there matches', () => {
+    // A Freestyle from 450 to 960 ms covers the note at 500 only. A press at 940, still in it, scores the chord after it.
+    const { judge } = chart([{ kind: 'freestyle', tick: 900, durationTicks: 1020 }]);
+    expect(judge.press(62, 520)?.judgment).toBeNull();
+    expect(judge.press(64, 940)?.judgment).toBe('great');
+    expect(judge.stats).toMatchObject({ freestyleNotes: 1, judged: 1 });
   });
 });
 

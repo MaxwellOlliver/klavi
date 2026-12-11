@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { bachPreludeDemo } from '../map/demo';
+import type { MapEvent, MapEventKind } from '../map/types';
 import {
+  addEvent,
   addNotes,
   addPress,
+  clearEvents,
+  deleteEvent,
+  moveEvent,
+  setEventEdge,
+  setEventKind,
   clearPedal,
   clipDurationMs,
   clipEndMs,
@@ -257,6 +264,49 @@ describe('sustain pedal', () => {
   it('keeps the pedal on its beats when the tempo changes', () => {
     const doc = recordPedal(emptyDoc(), 0, 1920, [span(480, 960)]);
     expect(setTempo(doc, 90).pedal).toEqual([span(480, 960)]);
+  });
+});
+
+describe('editing run events', () => {
+  const ev = (tick: number, durationTicks: number, kind: MapEventKind = 'spotlight'): MapEvent => ({ tick, durationTicks, kind });
+  const withEvents = (...events: MapEvent[]) => ({ ...emptyDoc(), events });
+
+  it('adds an event, cut short at the next one, and never on top of another', () => {
+    expect(addEvent(emptyDoc(), 3840, 7680, 'freestyle').events).toEqual([ev(3840, 7680, 'freestyle')]);
+    const doc = withEvents(ev(0, 3840), ev(7680, 3840));
+    expect(addEvent(doc, 3840, 7680, 'freestyle').events).toEqual([ev(0, 3840), ev(3840, 3840, 'freestyle'), ev(7680, 3840)]); // touching both
+    expect(addEvent(doc, 100, 960, 'freestyle')).toBe(doc);
+  });
+
+  it('moves an event between its neighbours, and its start or end within them', () => {
+    const doc = withEvents(ev(0, 3840), ev(7680, 3840, 'freestyle'), ev(15360, 3840));
+    expect(moveEvent(doc, 1, 960).events![1]).toEqual(ev(8640, 3840, 'freestyle'));
+    expect(moveEvent(doc, 1, 99999).events![1]).toEqual(ev(11520, 3840, 'freestyle'));
+    expect(moveEvent(doc, 1, -99999).events![1]).toEqual(ev(3840, 3840, 'freestyle'));
+    expect(setEventEdge(doc, 1, 'end', 99999, 240).events![1]).toEqual(ev(7680, 7680, 'freestyle'));
+    expect(setEventEdge(doc, 1, 'start', 0, 240).events![1]).toEqual(ev(3840, 7680, 'freestyle'));
+    expect(setEventEdge(doc, 1, 'end', 0, 240).events![1]).toEqual(ev(7680, 240, 'freestyle'));
+  });
+
+  it('switches an event between Spotlight and Freestyle', () => {
+    const doc = withEvents(ev(0, 3840));
+    expect(setEventKind(doc, 0, 'freestyle').events).toEqual([ev(0, 3840, 'freestyle')]);
+    expect(setEventKind(doc, 0, 'spotlight')).toBe(doc);
+  });
+
+  it('deletes events, and the last one leaves the map without any', () => {
+    const doc = withEvents(ev(0, 3840), ev(7680, 3840));
+    expect(deleteEvent(doc, 0).events).toEqual([ev(7680, 3840)]);
+    expect('events' in deleteEvent(deleteEvent(doc, 0), 0)).toBe(false);
+    expect('events' in clearEvents(doc)).toBe(false);
+    expect('events' in mapFromDoc(withEvents())).toBe(false);
+  });
+
+  it('keeps events through the map, on their beats when the tempo changes', () => {
+    const map = { ...bachPreludeDemo(), events: [ev(3840, 7680, 'freestyle')] };
+    const doc = docFromMap(map);
+    expect(doc.events).toEqual([ev(3840, 7680, 'freestyle')]);
+    expect(mapFromDoc(setTempo(doc, 90)).events).toEqual([ev(3840, 7680, 'freestyle')]);
   });
 });
 

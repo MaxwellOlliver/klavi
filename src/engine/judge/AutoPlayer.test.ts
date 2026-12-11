@@ -13,6 +13,7 @@ const note = (timeMs: number, endMs: number, pitch: number, playerIndex: number)
   role: 'player',
   playerIndex,
   chord: playerIndex,
+  event: null,
 });
 
 describe('AutoPlayer', () => {

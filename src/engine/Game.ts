@@ -11,9 +11,10 @@ import { KeyboardInput } from './input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from './input/midiInput';
 import type { InputEvent } from './input/types';
 import { AutoPlayer } from './judge/AutoPlayer';
-import { gradeFor, Judge, type JudgeEvent, type Judgment, type JudgeStats } from './judge/Judge';
+import { DEFAULT_WINDOWS, gradeFor, Judge, type JudgeEvent, type Judgment, type JudgeStats, type PressEvent } from './judge/Judge';
 import { FULL_HEALTH, healthAfter, isFailed, MODE_NAMES, waitsAtChords, type PlayMode } from './judge/modes';
 import { compileMap, type CompiledChart, type PlayNote } from './map/compile';
+import { eventKindAt } from './map/events';
 import { mapFingerprint } from './map/fingerprint';
 import { previewStartMs } from './map/songStats';
 import type { KlaviMap } from './map/types';
@@ -39,6 +40,7 @@ const toTimedNote = (n: PlayNote): TimedNote => ({
 const HAND_LABELS = { both: 'Both hands', R: 'Right hand', L: 'Left hand' } as const;
 /** The score so far and where the song is, read once when the pause menu opens. */
 export interface RunSnapshot {
+  /** The score: points with run events' multipliers. */
   points: number;
   accuracy: number;
   combo: number;
@@ -284,7 +286,7 @@ export class Game {
     if (!judge || !clock || !chart) return null;
     const stats = judge.stats;
     return {
-      points: stats.points,
+      points: stats.score,
       accuracy: stats.accuracy,
       combo: stats.combo,
       positionMs: Math.max(0, clock.nowMs()),
@@ -432,11 +434,17 @@ export class Game {
     this.renderer.render(frame);
   };
 
-  /** Auto play: Klavi plays the note right on time. */
+  /** Auto play: Klavi plays the note right on time (Freestyle notes too, as written). */
   private readonly autoPress = (n: PlayNote): void => {
     const event = this.judge?.press(n.note, n.timeMs);
-    if (event) this.onJudged(event);
+    if (event) this.onPressed(event);
   };
+
+  /** A press the judge matched to a note: judged, or a Freestyle note played as written (never judged). */
+  private onPressed(event: PressEvent): void {
+    if (event.judgment === null) this.renderer.flashAsWritten(event);
+    else this.onJudged(event);
+  }
 
   /** Every judgment goes through here: the label on the key, and survival health. */
   private onJudged(event: JudgeEvent): void {
@@ -531,8 +539,12 @@ export class Game {
     if (status !== 'playing' || !clock || !judge || this.autoPlayer) return;
     const songMs = clock.fromPerfTime(perfMs) - settings.inputOffsetMs;
     const event = judge.press(note, songMs, { waitMode: waitsAtChords(this.runMode) });
-    if (!event) return;
-    this.onJudged(event);
+    if (!event) {
+      // No note of the chart: during a Freestyle, that's the player's own.
+      if (this.chart && eventKindAt(this.chart.events, songMs) === 'freestyle') this.renderer.flashFreestyle(note);
+      return;
+    }
+    this.onPressed(event);
     this.syncBarrier();
   }
 
@@ -586,7 +598,7 @@ export class Game {
     const stats = judge.stats;
     const settings = this.store.getState().settings;
     const results: Results = {
-      points: stats.points,
+      points: stats.score,
       accuracy: stats.accuracy,
       grade: gradeFor(stats.accuracy, stats.counts.miss),
       counts: stats.counts,
@@ -594,6 +606,7 @@ export class Game {
       total: stats.total,
       extraNotes: stats.extraNotes,
       skipped: stats.skipped,
+      freestyleNotes: stats.freestyleNotes,
       rate: settings.rate,
       hands: settings.hands,
       mode: this.runMode,
@@ -657,7 +670,7 @@ export class Game {
   private prepareChart(): void {
     if (!this.map) return;
     this.chart = compileMap(this.map, this.store.getState().settings.hands);
-    this.judge = new Judge(this.chart.player, this.chart.chordStartMs);
+    this.judge = new Judge(this.chart.player, this.chart.chordStartMs, DEFAULT_WINDOWS, this.chart.events);
     this.renderer.setChart(this.chart);
     this.syncPlayable();
   }

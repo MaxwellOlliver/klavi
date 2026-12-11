@@ -6,6 +6,8 @@ import {
   type KlaviMap,
   type MapAudioClip,
   type MapColors,
+  type MapEvent,
+  type MapEventKind,
   type MapNote,
   type MapPart,
   type MeterPoint,
@@ -69,6 +71,8 @@ export interface EditorDoc {
    * playback then rings the notes as if the pedal were down (audio/sustain.ts).
    */
   pedal?: PedalSpan[];
+  /** Run events (Spotlight, Freestyle): sorted, apart, at most touching. Undefined with none, like the map. */
+  events?: MapEvent[];
   nextId: number;
 }
 
@@ -147,6 +151,7 @@ export function docFromMap(map: KlaviMap): EditorDoc {
   };
   if (map.tone) doc.tone = map.tone;
   if (map.pedal) doc.pedal = map.pedal.map((p) => ({ ...p }));
+  if (map.events?.length) doc.events = map.events.map((e) => ({ ...e }));
   return doc;
 }
 
@@ -179,6 +184,7 @@ export function mapFromDoc(doc: EditorDoc): KlaviMap {
   }
   if (doc.tone) map.tone = doc.tone;
   if (doc.pedal) map.pedal = doc.pedal.map((p) => ({ ...p }));
+  if (doc.events?.length) map.events = doc.events.map((e) => ({ ...e }));
   return map;
 }
 
@@ -460,6 +466,81 @@ export function deletePress(doc: EditorDoc, index: number): EditorDoc {
 export function clearPedal(doc: EditorDoc): EditorDoc {
   if (!doc.pedal) return doc;
   const { pedal: _cleared, ...rest } = doc;
+  return rest;
+}
+
+// ── Run events ────────────────────────────────────────────────────────
+// Like pedal presses, events are edited by their index in doc.events. Every edit keeps them sorted and
+// apart (two may touch: a Spotlight can run straight into a Freestyle), so an index holds for a whole drag.
+
+const eventEnd = (e: MapEvent): number => e.tick + e.durationTicks;
+
+function withEvent(doc: EditorDoc, index: number, event: MapEvent): EditorDoc {
+  const events = doc.events!.slice();
+  events[index] = event;
+  return { ...doc, events };
+}
+
+/** Where event `index` may sit: after the one before it (or the song start) and before the next. */
+function eventRoom(events: readonly MapEvent[], index: number): { from: number; to: number } {
+  return { from: index > 0 ? eventEnd(events[index - 1]!) : 0, to: events[index + 1]?.tick ?? Number.POSITIVE_INFINITY };
+}
+
+/** An event of `kind` from `tick`, cut short where the next one starts. Nothing happens on top of an event. */
+export function addEvent(doc: EditorDoc, tick: number, durationTicks: number, kind: MapEventKind): EditorDoc {
+  const start = Math.max(0, Math.round(tick));
+  const events = doc.events ?? [];
+  if (events.some((e) => e.tick <= start && start < eventEnd(e))) return doc;
+  const index = events.findIndex((e) => e.tick > start);
+  const at = index === -1 ? events.length : index;
+  const length = Math.min(Math.round(durationTicks), (events[at]?.tick ?? Number.POSITIVE_INFINITY) - start);
+  if (!(length >= 1)) return doc;
+  return { ...doc, events: [...events.slice(0, at), { tick: start, durationTicks: length, kind }, ...events.slice(at)] };
+}
+
+/** Move event `index` by whole ticks, as far as its neighbours and the song start let it. */
+export function moveEvent(doc: EditorDoc, index: number, dTicks: number): EditorDoc {
+  const event = doc.events?.[index];
+  if (!event) return doc;
+  const room = eventRoom(doc.events!, index);
+  const tick = clamp(event.tick + Math.round(dTicks), room.from, room.to - event.durationTicks);
+  return tick === event.tick ? doc : withEvent(doc, index, { ...event, tick });
+}
+
+/** Put event `index`'s start or end on `tick`. It stays at least `minTicks` long (one already shorter can't shrink) and stops at its neighbours. */
+export function setEventEdge(doc: EditorDoc, index: number, edge: 'start' | 'end', tick: number, minTicks: number): EditorDoc {
+  const event = doc.events?.[index];
+  if (!event) return doc;
+  const room = eventRoom(doc.events!, index);
+  const shortest = Math.max(1, Math.min(Math.round(minTicks), event.durationTicks));
+  const end = eventEnd(event);
+  const at = Math.round(tick);
+  const next =
+    edge === 'start' ? { tick: clamp(at, room.from, end - shortest), end } : { tick: event.tick, end: clamp(at, event.tick + shortest, room.to) };
+  if (next.tick === event.tick && next.end === end) return doc;
+  return withEvent(doc, index, { tick: next.tick, durationTicks: next.end - next.tick, kind: event.kind });
+}
+
+/** Make event `index` a Spotlight or a Freestyle. */
+export function setEventKind(doc: EditorDoc, index: number, kind: MapEventKind): EditorDoc {
+  const event = doc.events?.[index];
+  if (!event || event.kind === kind) return doc;
+  return withEvent(doc, index, { ...event, kind });
+}
+
+/** Delete event `index`. The last one leaves the map without events. */
+export function deleteEvent(doc: EditorDoc, index: number): EditorDoc {
+  if (!doc.events?.[index]) return doc;
+  const events = doc.events.filter((_, i) => i !== index);
+  if (events.length) return { ...doc, events };
+  const { events: _gone, ...rest } = doc;
+  return rest;
+}
+
+/** Remove every event: the whole song plays by the usual rules. */
+export function clearEvents(doc: EditorDoc): EditorDoc {
+  if (!doc.events) return doc;
+  const { events: _gone, ...rest } = doc;
   return rest;
 }
 

@@ -14,26 +14,30 @@ import { pedalToMs } from '../map/pedal';
 import { TempoMap } from '../map/tempo';
 import type { SoundId } from '../audio/sounds';
 import { DEFAULT_TONE, withSound, type MapTone } from '../map/tone';
-import type { Difficulty, Hand, KlaviMap, MapColors, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
+import type { Difficulty, Hand, KlaviMap, MapColors, MapEventKind, MeterPoint, PedalSpan, TempoPoint } from '../map/types';
 import { parseKlaviMap } from '../map/validate';
 import { PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import { AudioSource, decodeAudioFile, Stretcher, type DecodedAudio } from './AudioSource';
 import { AudioTrackPlayer } from './AudioTrackPlayer';
 import {
   addNotes,
+  addEvent,
   addPress,
   bpmOf,
+  clearEvents,
   clearPedal,
   clipAt,
   clipById,
   deleteClip,
   deleteNotes,
+  deleteEvent,
   deletePress,
   docFromMap,
   emptyDoc,
   mapFromDoc,
   moveClip,
   moveNotes,
+  moveEvent,
   movePress,
   notesInBox,
   partForHand,
@@ -55,6 +59,8 @@ import {
   setMeta,
   setMeter,
   setNotesPart,
+  setEventEdge,
+  setEventKind,
   setPressEdge,
   setTempo,
   setTone,
@@ -83,7 +89,9 @@ type Gesture =
   | { kind: 'clip-trim'; base: EditorDoc; id: number; edge: 'start' | 'end' }
   | { kind: 'clip-stretch'; base: EditorDoc; id: number; edge: 'start' | 'end' }
   /** Dragging a pedal press (body) or where it goes down or comes up (start, end); `from` is that tick at the start. */
-  | { kind: 'press'; base: EditorDoc; index: number; edge: 'body' | 'start' | 'end'; from: number; startX: number; moved: boolean };
+  | { kind: 'press'; base: EditorDoc; index: number; edge: 'body' | 'start' | 'end'; from: number; startX: number; moved: boolean }
+  /** Dragging a run event, or its start or end, the same way. */
+  | { kind: 'event'; base: EditorDoc; index: number; edge: 'body' | 'start' | 'end'; from: number; startX: number; moved: boolean };
 
 interface Recording {
   /** Where the take starts (the playhead when Record was pressed). */
@@ -163,6 +171,8 @@ export class Editor {
   private hoverNote: number | null = null;
   /** Index of the pedal press under the pointer. */
   private hoverPress: number | null = null;
+  /** Index of the run event under the pointer. */
+  private hoverEvent: number | null = null;
   private readonly pressed = new Set<number>();
   /** The sustain pedal, as the last event left it (a take starting with it down records that). */
   private pedalDown = false;
@@ -195,6 +205,7 @@ export class Editor {
       take: [],
       takePedal: null,
       hotPress: null,
+      hotEvent: null,
       nowTick: 0,
       playheadMs: 0,
       startMs: 0,
@@ -347,6 +358,30 @@ export class Editor {
     const doc = this.history.present;
     const next = clearPedal(doc);
     if (next !== doc) this.commit(next);
+  }
+
+  /**
+   * Add a run event at the start marker (from its bar line), two bars long,
+   * or as far as the next event allows. One undo step.
+   */
+  addEventAtCursor(kind: MapEventKind): void {
+    const doc = this.history.present;
+    const start = Math.max(0, this.grid.barAt(Math.max(0, this.tempo.msToTick(this.startMs))).startTick);
+    const next = addEvent(doc, start, this.eventLengthAt(start), kind);
+    if (next !== doc) this.commit(next);
+  }
+
+  /** Remove every run event (one undo step). */
+  clearEvents(): void {
+    const doc = this.history.present;
+    const next = clearEvents(doc);
+    if (next !== doc) this.commit(next);
+  }
+
+  /** A new event lasts two bars. */
+  private eventLengthAt(tick: number): number {
+    const bar = this.grid.barAt(tick);
+    return bar.beatTicks * bar.beats * 2;
   }
 
   // ── Transport ──────────────────────────────────────────────────────
@@ -897,6 +932,11 @@ export class Editor {
         this.hoverPress = null;
         this.commit(deletePress(doc, press.index));
       }
+      const event = region === 'events' ? this.view.hitEvent(x, y, doc, this.tempo) : null;
+      if (event) {
+        this.hoverEvent = null;
+        this.commit(deleteEvent(doc, event.index));
+      }
       return;
     }
     if (e.button !== 0) return;
@@ -912,6 +952,8 @@ export class Editor {
       this.pointerDownAudio(e, x, y, doc);
     } else if (region === 'pedal') {
       this.pointerDownPedal(x, y, doc);
+    } else if (region === 'events') {
+      this.pointerDownEvent(x, y, doc);
     } else if (region === 'notes') {
       this.pointerDownNotes(e, x, y, doc);
     }
@@ -941,6 +983,16 @@ export class Editor {
     this.history.begin();
     const from = hit.edge === 'end' ? press.tick + press.durationTicks : press.tick;
     this.gesture = { kind: 'press', base: doc, index: hit.index, edge: hit.edge, from, startX: x, moved: false };
+  }
+
+  /** On a run event: drag it, or drag its start or end. Double-clicking adds one or switches its kind (onDoubleClick). */
+  private pointerDownEvent(x: number, y: number, doc: EditorDoc): void {
+    const hit = this.view.hitEvent(x, y, doc, this.tempo);
+    const event = hit ? doc.events?.[hit.index] : undefined;
+    if (!hit || !event) return;
+    this.history.begin();
+    const from = hit.edge === 'end' ? event.tick + event.durationTicks : event.tick;
+    this.gesture = { kind: 'event', base: doc, index: hit.index, edge: hit.edge, from, startX: x, moved: false };
   }
 
   private pointerDownNotes(e: PointerEvent, x: number, y: number, doc: EditorDoc): void {
@@ -985,6 +1037,16 @@ export class Editor {
     const { x, y } = this.local(e);
     const vp = this.view.vp;
     const doc = this.history.present;
+    if (vp.region(x, y) === 'events') {
+      // On an event, switch it between Spotlight and Freestyle; on empty lane, add a Spotlight two bars long from the grid line before the pointer.
+      const hit = this.view.hitEvent(x, y, doc, this.tempo);
+      const event = hit ? doc.events?.[hit.index] : undefined;
+      const tick = Math.max(0, this.snapTick(this.tickAt(x), 'floor', e.altKey));
+      const next = hit && event ? setEventKind(doc, hit.index, event.kind === 'spotlight' ? 'freestyle' : 'spotlight') : addEvent(doc, tick, this.eventLengthAt(tick), 'spotlight');
+      if (next !== doc) this.commit(next);
+      this.updateHover(x, y, e);
+      return;
+    }
     if (vp.region(x, y) === 'pedal') {
       // A press as long as a note added here would be, from the grid line before the pointer.
       if (this.view.hitPress(x, y, doc, this.tempo)) return;
@@ -1078,6 +1140,15 @@ export class Editor {
         );
         break;
       }
+      case 'event': {
+        if (!g.moved && Math.abs(x - g.startX) < 3) return;
+        g.moved = true;
+        const tick = this.snapTick(g.from + this.tickAt(x) - this.tickAt(g.startX), 'round', e.altKey);
+        this.history.preview(
+          g.edge === 'body' ? moveEvent(g.base, g.index, tick - g.from) : setEventEdge(g.base, g.index, g.edge, tick, this.minNoteTicks(e.altKey)),
+        );
+        break;
+      }
     }
     this.changed(false);
   };
@@ -1109,6 +1180,7 @@ export class Editor {
     if (this.gesture) return;
     this.hoverNote = null;
     this.hoverPress = null;
+    this.hoverEvent = null;
     this.requestDraw();
   };
 
@@ -1144,10 +1216,17 @@ export class Editor {
     let cursor = 'default';
     let hoverNote: number | null = null;
     let hoverPress: number | null = null;
+    let hoverEvent: number | null = null;
     if (region === 'pedal') {
       const hit = this.view.hitPress(x, y, doc, this.tempo);
       if (hit) {
         hoverPress = hit.index;
+        cursor = hit.edge === 'body' ? 'grab' : 'ew-resize';
+      }
+    } else if (region === 'events') {
+      const hit = this.view.hitEvent(x, y, doc, this.tempo);
+      if (hit) {
+        hoverEvent = hit.index;
         cursor = hit.edge === 'body' ? 'grab' : 'ew-resize';
       }
     } else if (region === 'notes') {
@@ -1161,9 +1240,10 @@ export class Editor {
       cursor = 'pointer';
     }
     this.view.canvas.style.cursor = cursor;
-    if (hoverNote !== this.hoverNote || hoverPress !== this.hoverPress) {
+    if (hoverNote !== this.hoverNote || hoverPress !== this.hoverPress || hoverEvent !== this.hoverEvent) {
       this.hoverNote = hoverNote;
       this.hoverPress = hoverPress;
+      this.hoverEvent = hoverEvent;
       this.requestDraw();
     }
   }
@@ -1478,6 +1558,7 @@ export class Editor {
     const g = this.gesture;
     s.marquee = g?.kind === 'marquee' ? g : null;
     s.hotPress = g?.kind === 'press' ? g.index : this.hoverPress;
+    s.hotEvent = g?.kind === 'event' ? g.index : this.hoverEvent;
     s.source = this.currentSource();
     this.view.draw(s);
 

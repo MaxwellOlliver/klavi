@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUDIO_HEIGHT, KEYS_WIDTH, LEAD_MS, PEDAL_TOP, RULER_HEIGHT, Viewport } from './viewport';
+import { AUDIO_HEIGHT, EVENTS_TOP, KEYS_WIDTH, LEAD_MS, PEDAL_TOP, RULER_HEIGHT, Viewport } from './viewport';
 
 function viewport(): Viewport {
   const vp = new Viewport();
@@ -28,14 +28,16 @@ describe('Viewport', () => {
     }
   });
 
-  it('stacks ruler, audio, pedal and notes, with labels on the left', () => {
+  it('stacks ruler, audio, pedal, events and notes, with labels on the left', () => {
     const vp = viewport();
     const at = (y: number) => [vp.region(KEYS_WIDTH - 1, y), vp.region(KEYS_WIDTH + 1, y)];
     expect(at(0)).toEqual(['corner', 'ruler']);
     expect(at(RULER_HEIGHT)).toEqual(['audio-label', 'audio']);
     expect(at(RULER_HEIGHT + AUDIO_HEIGHT - 1)).toEqual(['audio-label', 'audio']);
     expect(at(PEDAL_TOP)).toEqual(['pedal-label', 'pedal']);
-    expect(at(vp.notesTop - 1)).toEqual(['pedal-label', 'pedal']);
+    expect(at(EVENTS_TOP - 1)).toEqual(['pedal-label', 'pedal']);
+    expect(at(EVENTS_TOP)).toEqual(['events-label', 'events']);
+    expect(at(vp.notesTop - 1)).toEqual(['events-label', 'events']);
     expect(at(vp.notesTop)).toEqual(['keys', 'notes']);
   });
 

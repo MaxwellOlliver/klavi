@@ -1,3 +1,4 @@
+import { parseEvents } from './events';
 import { parsePedal } from './pedal';
 import { parseTone } from './tone';
 import { computeRange, type Difficulty, type KlaviMap, type MapAudio, type MapColors, type MapPart } from './types';
@@ -79,6 +80,10 @@ export function parseKlaviMap(json: unknown): KlaviMap {
   const pedal = parsePedal(json.pedal);
   if (pedal) map.pedal = pedal;
   else delete map.pedal;
+  // Events keep the valid ones; none left (or not a list) means the map has none.
+  const events = parseEvents(json.events);
+  if (events) map.events = events;
+  else delete map.events;
   // A cover that isn't a usable image, or colours that aren't two hex colours, are left out rather than failing the whole map.
   if (meta.cover !== undefined && !isCoverImage(meta.cover)) {
     const { cover: _dropped, ...rest } = map.meta;

@@ -1,11 +1,14 @@
 import { Application, CanvasSource, Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
 import type { CompiledChart, PlayNote } from '../map/compile';
-import type { JudgeEvent, Judgment, JudgeStats } from '../judge/Judge';
+import type { FreeNoteEvent, JudgeEvent, Judgment, JudgeStats } from '../judge/Judge';
 import type { MapColors } from '../map/types';
 import type { KeyRange } from '../range/keyRange';
 import { displayRange, keyboardDisplayRange, layoutKeyboard, type KeyboardLayout } from './keyboardLayout';
 import { POPUP_LIFE_MS, pickLevel, popupPose, type PopupPose, type PopupSlot } from './judgmentPopup';
 import { DEFAULT_HAND_COLORS, handColors, hexNumber, rimColor, type HandColors } from './noteColors';
+import { canvasTexture, verticalTexture, withAlpha } from './canvasTexture';
+import { EventFx } from './EventFx';
+import { ghostAlpha } from './eventVisuals';
 
 export interface FrameState {
   nowMs: number;
@@ -96,8 +99,11 @@ const TRAIL_MS = 150;
 /** Room around a note's body for its glow, baked into the note textures. */
 const NOTE_PAD = 10;
 const NOTE_RADIUS = 6;
-/** Canvas textures are drawn at twice their size so they stay sharp on high-density screens. */
-const TEXTURE_RESOLUTION = 2;
+/** How strongly Freestyle's ghost notes show (they breathe around this). */
+const GHOST_ALPHA = 0.3;
+/** Spotlight notes wear a gold edge and glow over their hand's colour. */
+const SPOTLIGHT_RIM = '#ffd36b';
+const SPOTLIGHT_GLOW = '#ffc443';
 
 /** A judgment label thrown up from the key it judged. */
 interface Popup extends PopupSlot {
@@ -154,6 +160,9 @@ export class Renderer {
   private destroyed = false;
 
   private readonly noteTextures: Record<NoteLook, Texture>;
+  private readonly eventTextures: EventNoteTextures;
+  /** Run events: arenas, warning bands, banner and tile effects. */
+  private readonly fx = new EventFx();
   private readonly fadeDown: Texture;
   private readonly fadeUp: Texture;
   private readonly beamTexture: Texture;
@@ -169,13 +178,25 @@ export class Renderer {
   private handFills: HandColors = { ...DEFAULT_HAND_COLORS };
 
   private readonly labelTextures: Record<Judgment, Texture>;
+  /** The label a Freestyle ghost note played as written throws up. */
+  private readonly asWrittenTexture: Texture;
   private readonly popups: Popup[] = [];
   private readonly pose: PopupPose = { rise: 0, dx: 0, alpha: 0, scale: 0, rotation: 0 };
   /** Labels are drawn at LABEL_FONT_SIZE × this, so they shrink on narrow keys. */
   private labelScale = 1;
 
   private readonly comboText: Text;
+  /** The combo in gold, faded in over comboText during a Spotlight. */
+  private readonly comboGold: Text;
   private readonly comboLabel: Text;
+  /** Under the combo during a Freestyle, which never breaks it. */
+  private readonly comboHeld: Text;
+  /** Notes played in the Freestyle running now. */
+  private readonly freeCountText: Text;
+  private shownFreeCount = -1;
+  /** Next to the score: ×2 during a Spotlight, PAUSED during a Freestyle. */
+  private readonly badgeX2: Container;
+  private readonly badgePaused: Container;
   private readonly scoreText: Text;
   private readonly accuracyText: Text;
   private readonly waitText: Text;
@@ -213,6 +234,14 @@ export class Renderer {
       noHand: noteTexture(NOTE_LOOKS.noHand),
       accompaniment: noteTexture(NOTE_LOOKS.accompaniment),
       missed: noteTexture(NOTE_LOOKS.missed),
+    };
+    this.eventTextures = {
+      goldRight: goldNote(NOTE_LOOKS.right.fill),
+      goldLeft: goldNote(NOTE_LOOKS.left.fill),
+      goldNoHand: goldNote(NOTE_LOOKS.noHand.fill),
+      ghostRight: ghostTexture(NOTE_LOOKS.right.fill),
+      ghostLeft: ghostTexture(NOTE_LOOKS.left.fill),
+      ghostNoHand: ghostTexture(NOTE_LOOKS.noHand.fill),
     };
     this.fadeDown = verticalTexture([[0, 1], [1, 0]]);
     this.fadeUp = verticalTexture([[0, 0], [1, 1]]);
@@ -254,10 +283,11 @@ export class Renderer {
     // The cover goes over the floor (its fade would cut a hard edge into the picture) and under everything else.
     this.coverSprite.alpha = COVER_ALPHA;
     this.coverSprite.visible = false;
-    this.backdrop.addChild(this.glow, this.floor, this.floorFade, this.coverSprite, this.eqBars);
+    this.backdrop.addChild(this.glow, this.floor, this.floorFade, this.coverSprite, this.eqBars, this.fx.arena);
     this.hitLine = new Sprite(this.hitLineTexture);
 
     this.labelTextures = renderLabels(app);
+    this.asWrittenTexture = renderLabel(app, 'AS WRITTEN', '#eaffff', '#22e8ff', 0.7);
     const shadow = (color: string, blur: number, alpha: number) => ({ color, blur, alpha, distance: 0, angle: 0 });
     this.comboText = new Text({
       text: '',
@@ -281,10 +311,42 @@ export class Renderer {
         dropShadow: shadow('#22e8ff', 18, 0.7),
       },
     });
+    this.comboGold = new Text({
+      text: '',
+      style: {
+        fontFamily: FONT_DISPLAY,
+        fontSize: 82,
+        fontWeight: '900',
+        fontStyle: 'italic',
+        padding: 24,
+        fill: new FillGradient({
+          type: 'linear',
+          start: { x: 0, y: 0 },
+          end: { x: 1, y: 0 },
+          colorStops: [
+            { offset: 0, color: '#ffc443' },
+            { offset: 0.5, color: '#fff6d8' },
+            { offset: 1, color: '#ff9f2e' },
+          ],
+          textureSpace: 'local',
+        }),
+        dropShadow: shadow('#ffb020', 18, 0.7),
+      },
+    });
     this.comboLabel = new Text({
       text: 'COMBO',
       style: { fontFamily: FONT_DISPLAY, fontSize: 13, fontWeight: '700', letterSpacing: 8, fill: 0xc9c9ee, padding: 8, dropShadow: shadow('#8b5cff', 8, 0.9) },
     });
+    this.comboHeld = new Text({
+      text: 'COMBO HELD',
+      style: { fontFamily: FONT_DISPLAY, fontSize: 13, fontWeight: '700', letterSpacing: 8, fill: 0x9a9ac4, padding: 8 },
+    });
+    this.freeCountText = new Text({
+      text: '',
+      style: { fontFamily: FONT_DISPLAY, fontSize: 12, fontWeight: '600', letterSpacing: 3, fill: 0xe2a6f2, padding: 8 },
+    });
+    this.badgeX2 = hudBadge('×2', 0xffc443, 0x1a1204, true);
+    this.badgePaused = hudBadge('PAUSED', 0xb98cff, 0xd6c8ff, false);
     this.scoreText = new Text({
       text: '',
       style: { fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: '700', fill: 0xffffff, padding: 12, dropShadow: shadow('#22e8ff', 10, 0.6) },
@@ -295,7 +357,7 @@ export class Renderer {
     this.composerText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 13, fontWeight: '400', fill: COLORS.muted } });
     this.modsText = new Text({ text: '', style: { fontFamily: FONT_UI, fontSize: 11, fontWeight: '600', letterSpacing: 2, fill: COLORS.progress } });
     this.escText = new Text({ text: 'ESC  PAUSE', style: { fontFamily: FONT_UI, fontSize: 11, fontWeight: '600', letterSpacing: 2, fill: COLORS.muted } });
-    for (const t of [this.comboText, this.comboLabel, this.waitText]) t.anchor.set(0.5);
+    for (const t of [this.comboText, this.comboGold, this.comboLabel, this.comboHeld, this.freeCountText, this.waitText]) t.anchor.set(0.5);
     for (const t of [this.scoreText, this.accuracyText, this.escText]) t.anchor.set(1, 0);
     this.progressTrack.alpha = 0.06;
     this.progressFill.tint = COLORS.progress;
@@ -307,7 +369,12 @@ export class Renderer {
     this.healthFill.visible = false;
     this.hud.addChild(
       this.comboText,
+      this.comboGold,
       this.comboLabel,
+      this.comboHeld,
+      this.freeCountText,
+      this.badgeX2,
+      this.badgePaused,
       this.scoreText,
       this.accuracyText,
       this.waitText,
@@ -319,15 +386,32 @@ export class Renderer {
       this.progressFill,
       this.healthTrack,
       this.healthFill,
+      this.fx.hud,
     );
 
-    app.stage.addChild(this.backdrop, this.lanes, this.laneGuides, this.notesLayer, this.beamsLayer, this.keysLayer, this.hitLine, this.popupLayer, this.hud);
+    app.stage.addChild(
+      this.backdrop,
+      this.lanes,
+      this.laneGuides,
+      this.fx.bands,
+      this.notesLayer,
+      this.fx.noteFx,
+      this.beamsLayer,
+      this.keysLayer,
+      this.hitLine,
+      this.fx.lines,
+      this.fx.particles,
+      this.popupLayer,
+      this.hud,
+    );
     app.renderer.on('resize', this.relayout);
     this.relayout();
   }
 
   setChart(chart: CompiledChart | null): void {
     this.chart = chart;
+    this.fx.setChart(chart);
+    this.shownFreeCount = -1;
     this.lastStatsVersion = Number.NaN;
     this.keyColor.clear();
     for (const p of this.popups) this.retire(p);
@@ -352,9 +436,14 @@ export class Renderer {
     const fills = handColors(colors);
     if (fills.right === this.handFills.right && fills.left === this.handFills.left) return;
     this.handFills = fills;
-    const old = [this.noteTextures.right, this.noteTextures.left];
+    const ev = this.eventTextures;
+    const old = [this.noteTextures.right, this.noteTextures.left, ev.goldRight, ev.goldLeft, ev.ghostRight, ev.ghostLeft];
     this.noteTextures.right = noteTexture({ fill: fills.right, rim: rimColor(fills.right), glow: 0.8 });
     this.noteTextures.left = noteTexture({ fill: fills.left, rim: rimColor(fills.left), glow: 0.8 });
+    ev.goldRight = goldNote(fills.right);
+    ev.goldLeft = goldNote(fills.left);
+    ev.ghostRight = ghostTexture(fills.right);
+    ev.ghostLeft = ghostTexture(fills.left);
     // Pooled sprites still pointing at the old textures move off them before they go.
     for (const sprite of this.pool) if (old.includes(sprite.texture)) sprite.texture = this.noteTextures.right;
     for (const texture of old) texture.destroy(true);
@@ -431,12 +520,36 @@ export class Renderer {
     const key = this.layout?.keys.get(event.note);
     if (!key) return;
     if (event.judgment !== 'miss') this.keyColor.set(event.note, this.handColor(this.chart?.player[event.playerIndex]));
+    this.throwLabel(key.x + key.width / 2, this.labelTextures[event.judgment], event.judgment === 'miss');
+
+    if (this.chart?.player[event.playerIndex]?.event === 'spotlight') {
+      if (event.judgment === 'miss') this.fx.spotlightMiss(key);
+      else this.fx.spotlightHit(event.judgment, key);
+    }
+  }
+
+  /** A Freestyle ghost note played as written: it fills in and turns to dust, with a label like a judgment's. */
+  flashAsWritten(event: FreeNoteEvent): void {
+    const key = this.layout?.keys.get(event.note);
+    if (!key) return;
+    const color = this.handColor(this.chart?.player[event.playerIndex]);
+    this.keyColor.set(event.note, color);
+    this.fx.asWritten(event.playerIndex, key, color);
+    this.throwLabel(key.x + key.width / 2, this.asWrittenTexture, false);
+  }
+
+  /** The player's own note during a Freestyle: a ripple along the line and a ribbon of light up its lane. */
+  flashFreestyle(note: number): void {
+    const key = this.layout?.keys.get(note);
+    if (key) this.fx.freestylePress(note, key);
+  }
+
+  /** Throws a label up from x on the hit line, a level higher if it would overlap a live one (see pickLevel). */
+  private throwLabel(x: number, texture: Texture, miss: boolean): void {
     const now = performance.now();
-    const texture = this.labelTextures[event.judgment];
     const scale = this.labelScale;
     const halfWidth = (texture.width * scale) / 2;
     const labelHeight = texture.height * scale;
-    const x = key.x + key.width / 2;
     const level = pickLevel(this.popups, now, x, halfWidth);
 
     const p = this.acquirePopup();
@@ -448,7 +561,7 @@ export class Renderer {
     p.level = level;
     p.apexPx = Math.min(90, Math.max(40, this.hitY * 0.12));
     p.drift = Math.random() * 2 - 1;
-    p.miss = event.judgment === 'miss';
+    p.miss = miss;
     p.sprite.texture = texture;
     p.sprite.visible = true;
   }
@@ -456,7 +569,9 @@ export class Renderer {
   render(frame: FrameState): void {
     let used = 0;
     this.sounding.clear();
-    const { chart, layout } = this;
+    const { chart, layout, fx } = this;
+    fx.frame(frame.nowMs, frame.scrollMs, frame.pressed);
+    this.paintEventMix();
 
     if (chart && layout) {
       const pxPerMs = this.hitY / frame.scrollMs;
@@ -479,14 +594,21 @@ export class Renderer {
 
         // The sprite is bigger than the note by NOTE_PAD on every side: that margin holds the glow.
         const sprite = this.acquire(used++);
+        const noteWidth = Math.max(4, key.width - inset * 2);
         sprite.x = key.x + inset - NOTE_PAD;
         sprite.y = yBottom - height - NOTE_PAD;
-        sprite.width = Math.max(4, key.width - inset * 2) + NOTE_PAD * 2;
+        sprite.width = noteWidth + NOTE_PAD * 2;
         sprite.height = height + NOTE_PAD * 2;
-        this.paintNote(sprite, n, frame.judgmentOf);
+        const judgment = n.role === 'player' ? frame.judgmentOf(n.playerIndex) : undefined;
+        const spotlight = n.event === 'spotlight' && n.role === 'player';
+        // A hit Spotlight note whose key is still down burns down at the line instead of dimming.
+        const held = spotlight && judgment !== undefined && judgment !== 'miss' && frame.nowMs < n.endMs && frame.pressed.has(n.note);
+        this.paintNote(sprite, n, judgment, held);
+        if (spotlight && (judgment === undefined || held)) fx.spotlightNote(n.playerIndex, key.x + inset, yBottom - height, noteWidth, height, judgment === undefined, held);
       }
     }
     for (let i = used; i < this.pool.length; i++) this.pool[i]!.visible = false;
+    fx.endNotes();
 
     this.paintKeys(frame);
     this.paintPopups();
@@ -500,9 +622,12 @@ export class Renderer {
     this.app.destroy(true, { children: true });
     this.coverTexture?.destroy(true);
     this.coverTexture = null;
+    this.fx.destroy();
     const textures = [
       ...Object.values(this.noteTextures),
+      ...Object.values(this.eventTextures),
       ...Object.values(this.labelTextures),
+      this.asWrittenTexture,
       this.fadeDown,
       this.fadeUp,
       this.beamTexture,
@@ -566,20 +691,72 @@ export class Renderer {
     }
   }
 
-  private paintNote(sprite: NineSliceSprite, n: PlayNote, judgmentOf: FrameState['judgmentOf']): void {
+  private paintNote(sprite: NineSliceSprite, n: PlayNote, judgment: Judgment | undefined, held: boolean): void {
     if (n.role === 'accompaniment') {
       sprite.texture = this.noteTextures.accompaniment;
       sprite.alpha = 0.45;
       return;
     }
-    const judgment = judgmentOf(n.playerIndex);
+    const ev = this.eventTextures;
+    const hand = n.hand;
+    if (n.event === 'freestyle') {
+      // A ghost, breathing; once played as written it fills in with its hand's colour and fades back.
+      const playedAt = this.fx.freePlayedAt(n.playerIndex);
+      if (Number.isNaN(playedAt)) {
+        sprite.texture = hand === 'L' ? ev.ghostLeft : hand === 'R' ? ev.ghostRight : ev.ghostNoHand;
+        sprite.alpha = ghostAlpha(GHOST_ALPHA, this.fx.now, n.id * 0.37);
+      } else {
+        sprite.texture = hand === 'L' ? this.noteTextures.left : hand === 'R' ? this.noteTextures.right : this.noteTextures.noHand;
+        sprite.alpha = Math.max(0.22, 1 - (this.fx.now - playedAt) / 700);
+      }
+      return;
+    }
     if (judgment === 'miss') {
       sprite.texture = this.noteTextures.missed;
       sprite.alpha = 0.9;
       return;
     }
-    sprite.texture = n.hand === 'L' ? this.noteTextures.left : n.hand === 'R' ? this.noteTextures.right : this.noteTextures.noHand;
-    sprite.alpha = judgment ? 0.22 : 1; // hit notes dim once played
+    if (n.event === 'spotlight') sprite.texture = hand === 'L' ? ev.goldLeft : hand === 'R' ? ev.goldRight : ev.goldNoHand;
+    else sprite.texture = hand === 'L' ? this.noteTextures.left : hand === 'R' ? this.noteTextures.right : this.noteTextures.noHand;
+    sprite.alpha = judgment && !held ? 0.22 : 1; // hit notes dim once played
+  }
+
+  /**
+   * Fades the backdrop, hit line and HUD between their usual look and the
+   * running event's (EventFx eases the mixes). Alphas only: nothing is rebuilt.
+   */
+  private paintEventMix(): void {
+    const spot = this.fx.spotMix;
+    const free = this.fx.freeMix;
+    this.glow.alpha = 1 - spot;
+    this.floor.alpha = (1 - spot) * (1 - 0.7 * free);
+    this.eqBars.alpha = (1 - spot) * (1 - 0.4 * free);
+    this.hitLine.alpha = 1 - Math.max(spot, free);
+    const comboDim = 1 - 0.68 * free;
+    this.comboText.alpha = (1 - spot) * comboDim;
+    this.comboGold.alpha = spot * comboDim;
+    this.comboLabel.alpha = 1 - free;
+    this.comboHeld.alpha = free;
+    this.comboHeld.visible = this.comboLabel.visible && free > 0;
+    this.scoreText.alpha = 1 - 0.45 * free;
+    this.accuracyText.alpha = 1 - 0.45 * free;
+    this.badgeX2.visible = spot > 0;
+    this.badgeX2.alpha = spot;
+    this.badgePaused.visible = free > 0;
+    this.badgePaused.alpha = free;
+    const count = this.fx.freeCount;
+    if (count !== this.shownFreeCount) {
+      this.shownFreeCount = count;
+      this.freeCountText.text = count === 1 ? '1 NOTE PLAYED' : `${count} NOTES PLAYED`;
+    }
+    this.freeCountText.visible = free > 0 && count > 0;
+    this.freeCountText.alpha = free;
+  }
+
+  /** The ×2 and PAUSED badges sit just left of the score. */
+  private layoutBadges(): void {
+    const right = this.app.screen.width - 30 - this.scoreText.width - 10;
+    for (const badge of [this.badgeX2, this.badgePaused]) badge.position.set(Math.round(right - badge.width), 23);
   }
 
   private paintKeys(frame: FrameState): void {
@@ -612,9 +789,11 @@ export class Renderer {
       const stats = frame.getStats();
       const combo = stats && stats.combo >= 2 ? stats.combo : 0;
       this.comboText.text = combo ? `${combo}` : '';
+      this.comboGold.text = this.comboText.text;
       this.comboLabel.visible = combo > 0;
-      this.scoreText.text = stats ? stats.points.toLocaleString() : '';
+      this.scoreText.text = stats ? stats.score.toLocaleString() : '';
       this.accuracyText.text = stats ? `${(stats.accuracy * 100).toFixed(2)}%` : '';
+      this.layoutBadges();
     }
     this.waitText.visible = frame.waiting;
     const duration = this.chart?.durationMs ?? 0;
@@ -661,8 +840,13 @@ export class Renderer {
 
     const comboSize = Math.round(Math.min(86, Math.max(44, this.hitY * 0.17)));
     if (this.comboText.style.fontSize !== comboSize) this.comboText.style.fontSize = comboSize;
+    if (this.comboGold.style.fontSize !== comboSize) this.comboGold.style.fontSize = comboSize;
     this.comboText.position.set(width / 2, this.hitY * 0.27);
+    this.comboGold.position.set(width / 2, this.hitY * 0.27);
     this.comboLabel.position.set(width / 2, this.hitY * 0.27 + comboSize * 0.62);
+    this.comboHeld.position.set(width / 2, this.hitY * 0.27 + comboSize * 0.62);
+    this.freeCountText.position.set(width / 2, this.hitY * 0.27 + comboSize * 0.62 + 26);
+    this.fx.layout(width, this.hitY);
     this.waitText.position.set(width / 2, this.hitY - 40);
     this.scoreText.position.set(width - 30, 18);
     this.accuracyText.position.set(width - 30, 54);
@@ -673,6 +857,7 @@ export class Renderer {
     this.progressFill.position.set(0, 0);
     this.progressFill.height = 3;
     this.layoutSongHud();
+    this.layoutBadges();
   };
 
   private layoutSongHud(): void {
@@ -848,19 +1033,6 @@ async function loadFonts(): Promise<void> {
   await Promise.race([Promise.all(wanted.map((f) => fonts.load(f))).then(() => undefined), timeout]).catch(() => undefined);
 }
 
-/** A texture drawn once on a canvas (at TEXTURE_RESOLUTION), sized in CSS pixels. */
-function canvasTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): Texture {
-  const canvas = document.createElement('canvas');
-  canvas.width = width * TEXTURE_RESOLUTION;
-  canvas.height = height * TEXTURE_RESOLUTION;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.scale(TEXTURE_RESOLUTION, TEXTURE_RESOLUTION);
-    draw(ctx);
-  }
-  return new Texture({ source: new CanvasSource({ resource: canvas, resolution: TEXTURE_RESOLUTION }) });
-}
-
 /**
  * The song's cover, baked once for the backdrop: blurred a little (it's shown
  * much bigger than it's stored, so this hides the upscaling) and darkened
@@ -890,22 +1062,12 @@ async function bakeCover(url: string): Promise<Texture> {
   return new Texture({ source: new CanvasSource({ resource: canvas }) });
 }
 
-/** A white strip whose opacity follows `stops` ([offset, alpha]) from top to bottom; tinted where it's used. */
-function verticalTexture(stops: ReadonlyArray<readonly [number, number]>): Texture {
-  return canvasTexture(4, 64, (ctx) => {
-    const g = ctx.createLinearGradient(0, 0, 0, 64);
-    for (const [offset, alpha] of stops) g.addColorStop(offset, `rgba(255,255,255,${alpha})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 4, 64);
-  });
-}
-
 /**
  * A falling note: a body that brightens towards its bottom edge, a light rim
  * and a glow around it, drawn into the NOTE_PAD margin. Used as a nine-slice,
  * so the rim and glow keep their size whatever the note's length.
  */
-function noteTexture(look: { fill: string; rim: string; glow: number }): Texture {
+function noteTexture(look: { fill: string; rim: string; glow: number; glowColor?: string }): Texture {
   const slice = NOTE_PAD + NOTE_RADIUS;
   const width = slice * 2 + 8;
   const height = slice * 2 + 24;
@@ -917,7 +1079,7 @@ function noteTexture(look: { fill: string; rim: string; glow: number }): Texture
     if (look.glow > 0) {
       // Glow outside the note only (like a CSS box-shadow): draw it, then cut the note's shape out of it.
       ctx.save();
-      ctx.shadowColor = withAlpha(look.fill, look.glow);
+      ctx.shadowColor = withAlpha(look.glowColor ?? look.fill, look.glow);
       ctx.fillStyle = look.fill;
       for (const blur of [NOTE_PAD * 0.6, NOTE_PAD * 1.4]) {
         ctx.shadowBlur = blur;
@@ -953,10 +1115,39 @@ function noteTexture(look: { fill: string; rim: string; glow: number }): Texture
   });
 }
 
-function withAlpha(hex: string, alpha: number): string {
-  const n = Number.parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+/** A Freestyle ghost note: only its outline, in its hand's colour, and a hint of a body. */
+function ghostTexture(fill: string): Texture {
+  const slice = NOTE_PAD + NOTE_RADIUS;
+  const width = slice * 2 + 8;
+  const height = slice * 2 + 24;
+  return canvasTexture(width, height, (ctx) => {
+    const x = NOTE_PAD;
+    const y = NOTE_PAD;
+    const w = width - NOTE_PAD * 2;
+    const h = height - NOTE_PAD * 2;
+    ctx.fillStyle = withAlpha(fill, 0.08);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, NOTE_RADIUS);
+    ctx.fill();
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x + 1, y + 1, w - 2, h - 2, NOTE_RADIUS - 1);
+    ctx.stroke();
+  });
 }
+
+/** The textures notes wear in run events: Spotlight's gold-edged ones and Freestyle's ghosts, for each hand. */
+interface EventNoteTextures {
+  goldRight: Texture;
+  goldLeft: Texture;
+  goldNoHand: Texture;
+  ghostRight: Texture;
+  ghostLeft: Texture;
+  ghostNoHand: Texture;
+}
+
+const goldNote = (fill: string): Texture => noteTexture({ fill, rim: SPOTLIGHT_RIM, glow: 0.85, glowColor: SPOTLIGHT_GLOW });
 
 /**
  * One texture per judgment label, rendered once so popups are plain sprites
@@ -964,28 +1155,45 @@ function withAlpha(hex: string, alpha: number): string {
  * notes; the glow is the judgment's colour.
  */
 function renderLabels(app: Application): Record<Judgment, Texture> {
-  const resolution = Math.max(2, app.renderer.resolution); // labels pop in slightly larger than 1:1
-  const render = (j: Judgment): Texture => {
-    const { label, fill, glow } = JUDGMENT_STYLE[j];
-    const text = new Text({
-      text: label,
-      style: {
-        fontFamily: FONT_DISPLAY,
-        fontSize: LABEL_FONT_SIZE,
-        fontWeight: '900',
-        fontStyle: 'italic',
-        fill,
-        letterSpacing: 2,
-        padding: 14,
-        stroke: { color: COLORS.background, width: 4, join: 'round' },
-        dropShadow: { color: glow, blur: 12, alpha: 0.95, distance: 0, angle: 0 },
-      },
-    });
-    const texture = app.renderer.generateTexture({ target: text, resolution });
-    text.destroy();
-    return texture;
-  };
+  const render = (j: Judgment): Texture => renderLabel(app, JUDGMENT_STYLE[j].label, JUDGMENT_STYLE[j].fill, JUDGMENT_STYLE[j].glow);
   return { perfect: render('perfect'), great: render('great'), good: render('good'), meh: render('meh'), miss: render('miss') };
+}
+
+/** One label texture, in the judgments' style; `size` scales it from a judgment's. */
+function renderLabel(app: Application, label: string, fill: string, glow: string, size = 1): Texture {
+  const resolution = Math.max(2, app.renderer.resolution); // labels pop in slightly larger than 1:1
+  const text = new Text({
+    text: label,
+    style: {
+      fontFamily: FONT_DISPLAY,
+      fontSize: LABEL_FONT_SIZE * size,
+      fontWeight: '900',
+      fontStyle: 'italic',
+      fill,
+      letterSpacing: 2,
+      padding: 14,
+      stroke: { color: COLORS.background, width: 4, join: 'round' },
+      dropShadow: { color: glow, blur: 12, alpha: 0.95, distance: 0, angle: 0 },
+    },
+  });
+  const texture = app.renderer.generateTexture({ target: text, resolution });
+  text.destroy();
+  return texture;
+}
+
+/** A small badge beside the score: filled (×2) or outlined (PAUSED). */
+function hudBadge(label: string, color: number, textColor: number, filled: boolean): Container {
+  const badge = new Container();
+  const text = new Text({ text: label, style: { fontFamily: filled ? FONT_DISPLAY : FONT_UI, fontSize: filled ? 13 : 11, fontWeight: filled ? '900' : '600', letterSpacing: filled ? 0 : 2, fill: textColor } });
+  const w = Math.ceil(text.width) + 16;
+  const h = 22;
+  const bg = new Graphics().roundRect(0, 0, w, h, 6);
+  if (filled) bg.fill({ color });
+  else bg.fill({ color: 0x0c0618, alpha: 0.7 }).stroke({ width: 1, color, alpha: 0.6 });
+  text.position.set(8, Math.round((h - text.height) / 2));
+  badge.addChild(bg, text);
+  badge.visible = false;
+  return badge;
 }
 
 /** First index whose note could still be on screen, given notes sorted by start time. */

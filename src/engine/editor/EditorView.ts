@@ -1,11 +1,11 @@
 import type { TransportState } from '../../state/editorStore';
 import type { TempoMap } from '../map/tempo';
-import type { PedalSpan } from '../map/types';
+import type { MapEvent, PedalSpan } from '../map/types';
 import { isBlackKey, PIANO_HIGH, PIANO_LOW } from '../render/keyboardLayout';
 import type { AudioSource } from './AudioSource';
 import { clipEndMs, type AudioClip, type EditorDoc, type EditorNote } from './doc';
 import type { GridLineKind, MeterGrid } from './grid';
-import { AUDIO_HEIGHT, KEYS_WIDTH, PEDAL_HEIGHT, PEDAL_TOP, RULER_HEIGHT, Viewport } from './viewport';
+import { AUDIO_HEIGHT, EVENTS_HEIGHT, EVENTS_TOP, KEYS_WIDTH, PEDAL_HEIGHT, PEDAL_TOP, RULER_HEIGHT, Viewport } from './viewport';
 import { peakBetween } from './waveform';
 
 /** A note being recorded; endTick is null while the key is still down. */
@@ -41,6 +41,8 @@ export interface ViewState {
   takePedal: TakePedal | null;
   /** The pedal press under the pointer or being dragged (its index in doc.pedal). */
   hotPress: number | null;
+  /** The run event under the pointer or being dragged (its index in doc.events). */
+  hotEvent: number | null;
   /** Where held take notes currently end. */
   nowTick: number;
   /** Play cursor: the current time (drawn only while playing). */
@@ -64,6 +66,12 @@ export interface NoteHit {
 
 export interface PressHit {
   /** Index in doc.pedal. */
+  index: number;
+  edge: 'body' | 'start' | 'end';
+}
+
+export interface EventHit {
+  /** Index in doc.events. */
   index: number;
   edge: 'body' | 'start' | 'end';
 }
@@ -111,6 +119,16 @@ const C = {
   pedal: 'rgba(185, 164, 255, 0.3)',
   pedalHot: 'rgba(185, 164, 255, 0.5)',
   pedalEdge: '#b9a4ff',
+  spotlight: 'rgba(255, 196, 67, 0.3)',
+  spotlightHot: 'rgba(255, 196, 67, 0.48)',
+  spotlightEdge: '#ffc443',
+  spotlightText: '#ffe2a0',
+  spotlightBand: 'rgba(255, 196, 67, 0.045)',
+  freestyle: 'rgba(185, 140, 255, 0.28)',
+  freestyleHot: 'rgba(185, 140, 255, 0.46)',
+  freestyleEdge: '#b98cff',
+  freestyleText: '#e2d6ff',
+  freestyleBand: 'rgba(185, 140, 255, 0.05)',
   noteEdge: 'rgba(255, 255, 255, 0.4)',
   noteText: '#05050c',
   marqueeFill: 'rgba(139, 92, 255, 0.12)',
@@ -130,6 +148,12 @@ const PRESS_EDGE_PX = 6;
 /** Where presses sit in the pedal lane. */
 const PRESS_Y = PEDAL_TOP + 7;
 const PRESS_H = PEDAL_HEIGHT - 15;
+/** Pixels at an event's ends that move its start or end. */
+const EVENT_EDGE_PX = 6;
+/** Where events sit in their lane. */
+const EVENT_Y = EVENTS_TOP + 4;
+const EVENT_H = EVENTS_HEIGHT - 9;
+const EVENT_LABELS = { spotlight: 'SPOTLIGHT ×2', freestyle: 'FREESTYLE' } as const;
 
 /**
  * Draws the piano roll on a 2D canvas: ruler, audio track, note grid and the
@@ -216,6 +240,21 @@ export class EditorView {
     return null;
   }
 
+  /** The run event at a point: its body, or one of its ends (the later event wins where two touch). */
+  hitEvent(x: number, y: number, doc: EditorDoc, tempo: TempoMap): EventHit | null {
+    const events = doc.events;
+    if (this.vp.region(x, y) !== 'events' || !events) return null;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      const x0 = this.vp.xOf(tempo.tickToMs(e.tick));
+      const x1 = Math.max(x0 + 2, this.vp.xOf(tempo.tickToMs(e.tick + e.durationTicks)));
+      if (x < x0 - 3 || x > x1 + 3) continue;
+      const grip = Math.min(EVENT_EDGE_PX, (x1 - x0) / 3);
+      return { index: i, edge: x <= x0 + grip ? 'start' : x >= x1 - grip ? 'end' : 'body' };
+    }
+    return null;
+  }
+
   // ── Drawing ────────────────────────────────────────────────────────
 
   draw(s: ViewState): void {
@@ -232,11 +271,13 @@ export class EditorView {
 
     this.drawRows(s);
     this.drawGrid(s, t0, t1);
+    this.drawEventBands(s, t0, t1);
     this.drawNotes(s, t0, t1);
     this.drawTake(s);
     this.drawAudio(s, from, to);
     this.drawAudioBeats(s, t0, t1);
     this.drawPedal(s, t0, t1);
+    this.drawEvents(s, t0, t1);
     this.drawRuler(s, t0, t1);
     this.drawKeys(s);
     this.drawCursors(s);
@@ -496,6 +537,70 @@ export class EditorView {
       ctx.fillRect(Math.round(vp.xOf(s.tempo.tickToMs(tick))), top, 1, h);
     });
     ctx.restore();
+  }
+
+  /** A faint wash over the notes inside each run event, in its colour, so it's clear which notes it covers. */
+  private drawEventBands(s: ViewState, t0: number, t1: number): void {
+    const events = s.doc.events;
+    if (!events) return;
+    const { ctx, vp } = this;
+    this.clipTo(KEYS_WIDTH, vp.notesTop, vp.width - KEYS_WIDTH, vp.notesHeight);
+    for (const e of events) {
+      if (e.tick > t1) break;
+      if (e.tick + e.durationTicks < t0) continue;
+      const x0 = vp.xOf(s.tempo.tickToMs(e.tick));
+      const x1 = vp.xOf(s.tempo.tickToMs(e.tick + e.durationTicks));
+      ctx.fillStyle = e.kind === 'spotlight' ? C.spotlightBand : C.freestyleBand;
+      ctx.fillRect(x0, vp.notesTop, x1 - x0, vp.notesHeight);
+    }
+    ctx.restore();
+  }
+
+  /** The run events lane: each event a bar in its colour with its name (the app lays the lane's label and menu over its left end). */
+  private drawEvents(s: ViewState, t0: number, t1: number): void {
+    const { ctx, vp } = this;
+    const top = EVENTS_TOP;
+    const h = EVENTS_HEIGHT - 1;
+    const w = vp.width - KEYS_WIDTH;
+    ctx.fillStyle = C.audioBg;
+    ctx.fillRect(KEYS_WIDTH, top, w, h);
+    ctx.fillStyle = C.ruler;
+    ctx.fillRect(0, top, KEYS_WIDTH, h);
+    ctx.fillStyle = C.rulerLine;
+    ctx.fillRect(0, top + h, vp.width, 1);
+    this.clipTo(KEYS_WIDTH, top, w, h);
+    s.grid.forEachLine(t0, t1, 0, (tick, kind) => {
+      if (kind !== 'bar') return;
+      ctx.fillStyle = C.bar;
+      ctx.fillRect(Math.round(vp.xOf(s.tempo.tickToMs(tick))), top, 1, h);
+    });
+    const events = s.doc.events ?? [];
+    ctx.font = `700 10px ${FONT}`;
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i]!;
+      if (e.tick > t1) break;
+      if (e.tick + e.durationTicks >= t0) this.drawEvent(s, e, i === s.hotEvent);
+    }
+    ctx.restore();
+  }
+
+  private drawEvent(s: ViewState, e: MapEvent, hot: boolean): void {
+    const { ctx, vp } = this;
+    const spotlight = e.kind === 'spotlight';
+    const x0 = vp.xOf(s.tempo.tickToMs(e.tick));
+    const x1 = vp.xOf(s.tempo.tickToMs(e.tick + e.durationTicks));
+    const width = Math.max(2, x1 - x0 - 1);
+    ctx.fillStyle = spotlight ? (hot ? C.spotlightHot : C.spotlight) : hot ? C.freestyleHot : C.freestyle;
+    ctx.fillRect(x0, EVENT_Y, width, EVENT_H);
+    ctx.fillStyle = spotlight ? C.spotlightEdge : C.freestyleEdge;
+    ctx.fillRect(x0, EVENT_Y - 2, 2, EVENT_H + 4);
+    ctx.fillRect(x0 + width - 2, EVENT_Y - 2, 2, EVENT_H + 4);
+    const label = EVENT_LABELS[e.kind];
+    if (width > ctx.measureText(label).width + 16) {
+      ctx.fillStyle = spotlight ? C.spotlightText : C.freestyleText;
+      ctx.fillText(label, Math.max(x0, KEYS_WIDTH) + 8, EVENT_Y + EVENT_H / 2 + 0.5);
+    }
   }
 
   /** One press: a bar with a bright edge where the pedal went down, so a quick re-pedal shows. */
