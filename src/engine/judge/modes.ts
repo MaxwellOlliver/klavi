@@ -19,6 +19,12 @@ export const isPlayMode =(value: unknown): value is PlayMode => typeof value ===
 /** Practice is wait mode: the transport waits at each chord. */
 export const waitsAtChords = (mode: PlayMode): boolean => mode === 'practice';
 
+/**
+ * A paused run counts 3, 2, 1 before it goes on when it's scored note by
+ * note. Practice waits at each chord anyway, and auto play needs no hands.
+ */
+export const countsInOnResume = (mode: PlayMode): boolean => mode === 'normal' || mode === 'survival';
+
 /** How much each judgment changes health in survival (decided: strict). Health runs 0…1 and starts full. */
 export const HEALTH_CHANGE: Readonly<Record<Judgment, number>> = { perfect: 0.02, great: 0.01, good: -0.01, meh: -0.04, miss: -0.12 };
 

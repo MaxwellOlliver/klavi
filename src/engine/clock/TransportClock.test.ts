@@ -61,6 +61,17 @@ describe('TransportClock', () => {
     expect(clock.nowMs()).toBe(400);
   });
 
+  it('goes on from a moment just past, never one ahead', () => {
+    const { clock, advance, perf } = setup();
+    clock.seek(2000);
+    advance(500);
+    clock.play(perf() - 12); // a countdown that ended 12 ms before this frame
+    expect(clock.nowMs()).toBe(2012);
+    clock.pause();
+    clock.play(perf() + 100);
+    expect(clock.nowMs()).toBe(2012);
+  });
+
   it('freezes on the barrier and continues from it when the barrier moves', () => {
     const { clock, advance } = setup();
     clock.moveBarrier(500);
@@ -96,6 +107,12 @@ describe('TransportClock', () => {
     expect(clock.toCtxTime(500)).toBeCloseTo(10.5, 6);
     clock.setRate(0.5);
     expect(clock.toCtxTime(500)).toBeCloseTo(11, 6);
+  });
+
+  it('schedules a moment of wall-clock time, even while paused', () => {
+    const { clock } = setup({ getOutputTimestamp: () => ({ contextTime: 10, performanceTime: 1000 }) });
+    clock.seek(5000);
+    expect(clock.perfToCtxTime(1250)).toBeCloseTo(10.25, 6);
   });
 
   it('falls back to currentTime minus latency before audio output starts', () => {

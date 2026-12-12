@@ -52,9 +52,13 @@ export class TransportClock implements SongClock {
     return this.running && Number.isFinite(this.barrierMs) && this.nowMs() >= this.barrierMs;
   }
 
-  play(): void {
+  /**
+   * Start, or go on. `atPerfMs` starts it as if from that moment: it may be a
+   * little in the past (a countdown that ended between frames), never ahead.
+   */
+  play(atPerfMs = this.now()): void {
     if (this.running) return;
-    this.anchorPerf = this.now();
+    this.anchorPerf = Math.min(atPerfMs, this.now());
     this.running = true;
   }
 
@@ -90,7 +94,11 @@ export class TransportClock implements SongClock {
 
   /** AudioContext time at which a sound must start to be *heard* at `songMs`. */
   toCtxTime(songMs: number): number {
-    const perfAt = this.anchorPerf + (songMs - this.anchorSongMs) / this.rate;
+    return this.perfToCtxTime(this.anchorPerf + (songMs - this.anchorSongMs) / this.rate);
+  }
+
+  /** AudioContext time at which a sound must start to be *heard* at performance time `perfAt`, whatever the song is doing. */
+  perfToCtxTime(perfAt: number): number {
     const { contextTime = 0, performanceTime = 0 } = this.output.getOutputTimestamp();
     if (performanceTime === 0) {
       // Output not flowing yet: estimate from currentTime minus the known output latency.

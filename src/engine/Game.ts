@@ -4,15 +4,17 @@ import { existingAudioEngine, sharedAudioEngine, type AudioEngine } from './audi
 import { withMapPedal, withPedal } from './audio/sustain';
 import { soundInfo, type SoundId } from './audio/sounds';
 import { switchSound } from './audio/switchSound';
+import { COUNT_BEAT_MS, COUNT_BEATS, COUNT_MS } from './clock/countdown';
 import { TransportClock } from './clock/TransportClock';
 import { AudioSource, Stretcher, type DecodedAudio } from './editor/AudioSource';
 import { AudioTrackPlayer } from './editor/AudioTrackPlayer';
+import { WebAudioClick } from './editor/Metronome';
 import { KeyboardInput } from './input/keyboardInput';
 import { MidiInput, type MidiDeviceInfo } from './input/midiInput';
 import type { InputEvent } from './input/types';
 import { AutoPlayer } from './judge/AutoPlayer';
 import { DEFAULT_WINDOWS, gradeFor, Judge, type JudgeEvent, type Judgment, type JudgeStats, type PressEvent } from './judge/Judge';
-import { FULL_HEALTH, healthAfter, isFailed, MODE_NAMES, waitsAtChords, type PlayMode } from './judge/modes';
+import { countsInOnResume, FULL_HEALTH, healthAfter, isFailed, MODE_NAMES, waitsAtChords, type PlayMode } from './judge/modes';
 import { compileMap, type CompiledChart, type PlayNote } from './map/compile';
 import { eventKindAt } from './map/events';
 import { mapFingerprint } from './map/fingerprint';
@@ -29,6 +31,8 @@ const OUTRO_MS = 1500;
 const MIN_LEAD_IN_MS = 1500;
 /** The song's recording fades out this fast when the results show. */
 const FINISH_FADE_S = 0.6;
+/** Loudness of the tick on each number of the count before a paused run goes on (0…1). */
+const COUNT_CLICK_VOLUME = 0.4;
 
 const toTimedNote = (n: PlayNote): TimedNote => ({
   timeMs: n.timeMs,
@@ -83,6 +87,10 @@ export class Game {
   private preview: { clock: TransportClock; scheduler: AccompanimentScheduler } | null = null;
   /** The loaded map's fingerprint, worked out once per map (hands changes republish the song). */
   private fingerprintOf: { map: KlaviMap; fingerprint: string } | null = null;
+  /** While a paused run counts 3, 2, 1 (status 'resuming'): when it goes on, in perf ms. Null otherwise. */
+  private resumeAtPerf: number | null = null;
+  /** Ticks the numbers of that count; made the first time. */
+  private countClick: WebAudioClick | null = null;
 
   private readonly pressed = new Set<number>();
   private readonly hint = new Set<number>();
@@ -101,6 +109,7 @@ export class Game {
     getStats: (): JudgeStats | null => this.judge?.stats ?? null,
     waiting: false,
     health: Number.NaN,
+    countdownMs: Number.NaN,
   };
 
   static async create(host: HTMLElement, store: KlaviStore): Promise<Game> {
@@ -297,25 +306,44 @@ export class Game {
   }
 
   pause(): void {
-    if (this.store.getState().status !== 'playing' || !this.clock) return;
+    const { status } = this.store.getState();
+    if (status === 'resuming') {
+      // Back to the pause menu in the middle of the count: the song hasn't moved yet.
+      this.cancelCount();
+      this.store.setState({ status: 'paused' });
+      return;
+    }
+    if (status !== 'playing' || !this.clock) return;
     this.clock.pause();
     this.scheduler?.resync();
     this.track?.stop();
     this.store.setState({ status: 'paused' });
   }
 
+  /**
+   * Go on with a paused run. A scored run counts 3, 2, 1 first (status
+   * 'resuming'), with a tick on each number, over the still playfield, so the
+   * player can find the keys again before the notes move: the song goes on
+   * where the next tick would be.
+   */
   resume(): void {
-    if (this.store.getState().status !== 'paused' || !this.clock) return;
-    this.clock.play();
-    this.scheduler?.resync();
-    this.scheduler?.pump();
-    this.scheduleTrack();
-    this.store.setState({ status: 'playing' });
+    const { clock, audio } = this;
+    if (this.store.getState().status !== 'paused' || !clock) return;
+    if (!audio || !countsInOnResume(this.runMode)) {
+      this.goOn();
+      return;
+    }
+    const now = performance.now();
+    this.resumeAtPerf = now + COUNT_MS;
+    const click = (this.countClick ??= new WebAudioClick(audio.ctx));
+    click.volume = COUNT_CLICK_VOLUME;
+    for (let i = 0; i < COUNT_BEATS; i++) click.click(clock.perfToCtxTime(now + i * COUNT_BEAT_MS), false);
+    this.store.setState({ status: 'resuming' });
   }
 
   togglePause(): void {
     const { status } = this.store.getState();
-    if (status === 'playing') this.pause();
+    if (status === 'playing' || status === 'resuming') this.pause();
     else if (status === 'paused') this.resume();
   }
 
@@ -340,7 +368,7 @@ export class Game {
    */
   beginRangeSetup(device: string | null = null): void {
     const { status } = this.store.getState();
-    if (status === 'playing' || status === 'paused') this.stop();
+    if (status === 'playing' || status === 'paused' || status === 'resuming') this.stop();
     this.openRangeSetup(device, false);
   }
 
@@ -385,6 +413,8 @@ export class Game {
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.renderer.app.ticker.remove(this.tick);
     this.stopPlayback();
+    this.countClick?.dispose();
+    this.countClick = null;
     this.track?.dispose();
     this.track = null;
     this.stretcher?.dispose();
@@ -409,6 +439,8 @@ export class Game {
   }
 
   private readonly tick = (): void => {
+    const perfNow = performance.now();
+    if (this.resumeAtPerf !== null && perfNow >= this.resumeAtPerf) this.goOn(this.resumeAtPerf);
     const { settings, status } = this.store.getState();
     const { clock, judge, chart } = this;
 
@@ -431,6 +463,7 @@ export class Game {
     frame.statsVersion = judge?.version ?? -1;
     frame.waiting = waiting;
     frame.health = clock && this.runMode === 'survival' ? this.health : Number.NaN;
+    frame.countdownMs = this.resumeAtPerf === null ? Number.NaN : this.resumeAtPerf - perfNow;
     this.renderer.render(frame);
   };
 
@@ -522,7 +555,7 @@ export class Game {
   private maybeOfferRangeSetup(): void {
     if (this.rangeSetup || this.destroyed) return;
     const { status, midi, keyboards } = this.store.getState();
-    if (status === 'playing' || status === 'paused' || status === 'loading-audio') return;
+    if (status === 'playing' || status === 'paused' || status === 'resuming' || status === 'loading-audio') return;
     if (midi.devices.some((d) => !(d.key in keyboards))) this.openRangeSetup(null, true);
   }
 
@@ -536,8 +569,16 @@ export class Game {
     const { clock, judge } = this;
     const { status, settings } = this.store.getState();
     // In auto play the player's keys still sound, but Klavi does the playing.
-    if (status !== 'playing' || !clock || !judge || this.autoPlayer) return;
-    const songMs = clock.fromPerfTime(perfMs) - settings.inputOffsetMs;
+    if (!clock || !judge || this.autoPlayer) return;
+    let songMs: number;
+    if (status === 'playing') songMs = clock.fromPerfTime(perfMs) - settings.inputOffsetMs;
+    else if (status === 'resuming' && this.resumeAtPerf !== null) {
+      // The song stands still during the count, but a key is judged as if it were running up to here, so one
+      // played a little before the count ends hits the notes at the hit line early instead of being lost.
+      const standsAt = clock.nowMs();
+      songMs = standsAt - (this.resumeAtPerf - perfMs) * clock.playbackRate - settings.inputOffsetMs;
+      if (songMs < standsAt - DEFAULT_WINDOWS.meh) return; // earlier keys are the player finding their place
+    } else return;
     const event = judge.press(note, songMs, { waitMode: waitsAtChords(this.runMode) });
     if (!event) {
       // No note of the chart: during a Freestyle, that's the player's own.
@@ -625,7 +666,28 @@ export class Game {
     this.renderer.setSongHud({ title: map.meta.title, composer: map.meta.composer, mods });
   }
 
+  /**
+   * A paused run goes on. After the count, `atPerfMs` is the moment it ended,
+   * which may be a frame ago: the song goes on from exactly then.
+   */
+  private goOn(atPerfMs?: number): void {
+    const clock = this.clock;
+    this.resumeAtPerf = null;
+    if (!clock) return;
+    this.scheduler?.resync(); // from where the song stands, so notes right there still play
+    clock.play(atPerfMs);
+    this.scheduler?.pump();
+    this.scheduleTrack();
+    this.store.setState({ status: 'playing' });
+  }
+
+  private cancelCount(): void {
+    this.resumeAtPerf = null;
+    this.countClick?.stop();
+  }
+
   private stopPlayback(): void {
+    this.cancelCount();
     this.stopPreview();
     this.scheduler?.dispose();
     this.scheduler = null;
