@@ -1,7 +1,8 @@
 import type { KeyRange } from '../range/keyRange';
+import { eventKindAt, eventsToMs, type EventMs } from './events';
 import { pedalToMs, type PedalMs } from './pedal';
 import { TempoMap } from './tempo';
-import type { Hand, KlaviMap, PartRole } from './types';
+import type { Hand, KlaviMap, MapEventKind, PartRole } from './types';
 
 /** Which hands the player takes; every other part is played by the game. */
 export type HandSelection = 'both' | 'R' | 'L';
@@ -21,6 +22,8 @@ export interface PlayNote {
   playerIndex: number;
   /** Chord group among player notes (notes starting within the chord tolerance), or -1. */
   chord: number;
+  /** The run event the note starts in (see events.ts), or null. */
+  event: MapEventKind | null;
 }
 
 export interface CompiledChart {
@@ -44,6 +47,8 @@ export interface CompiledChart {
   tempo: TempoMap;
   /** The map's recorded sustain pedal in song ms, or null if it has none. Only the sound uses it. */
   pedal: PedalMs[] | null;
+  /** The map's run events in song ms, sorted and apart (empty without any). */
+  events: EventMs[];
 }
 
 /** Notes starting this close together count as one chord (for wait mode). */
@@ -61,6 +66,7 @@ export function compileMap(
   chordToleranceMs = DEFAULT_CHORD_TOLERANCE_MS,
 ): CompiledChart {
   const tempo = new TempoMap(map.tempo, map.ppq);
+  const events = map.events ? eventsToMs(map.events, tempo) : [];
   const notes: PlayNote[] = [];
 
   for (const part of map.parts) {
@@ -79,6 +85,7 @@ export function compileMap(
         role,
         playerIndex: -1,
         chord: -1,
+        event: events.length ? eventKindAt(events, timeMs) : null,
       });
     }
   }
@@ -124,5 +131,6 @@ export function compileMap(
     maxNoteMs,
     tempo,
     pedal: map.pedal ? pedalToMs(map.pedal, tempo) : null,
+    events,
   };
 }

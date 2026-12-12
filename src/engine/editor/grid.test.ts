@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MeterGrid, stepTicks, type GridLineKind } from './grid';
+import { MeterGrid, pickupTicks, stepTicks, type GridLineKind } from './grid';
 
 const PPQ = 480;
 
@@ -71,5 +71,70 @@ describe('MeterGrid', () => {
     const grid = new MeterGrid([{ tick: 0, meter: [4, 4] }], PPQ);
     expect(grid.position(0)).toEqual({ bar: 1, beat: 1, ticks: 0 });
     expect(grid.position(1920 + 480 + 100)).toEqual({ bar: 2, beat: 2, ticks: 100 });
+  });
+});
+
+describe('pickup bars', () => {
+  // Like Chopin's Op. 9 No. 2 (ppq 384): an eighth-note pickup bar, then 12/8.
+  const NOCTURNE = [
+    { tick: 0, meter: [1, 8] as const },
+    { tick: 192, meter: [12, 8] as const },
+  ];
+  const meters = (...points: [tick: number, beats: number, unit: number][]) => points.map(([tick, b, u]) => ({ tick, meter: [b, u] as const }));
+
+  it('finds a first bar shorter than the bars after it', () => {
+    expect(pickupTicks(NOCTURNE, 384)).toBe(192);
+    expect(pickupTicks(meters([0, 3, 4], [1440, 4, 4]), PPQ)).toBe(1440); // three beats into 4/4
+    expect(pickupTicks(meters([0, 4, 4], [480, 4, 4]), PPQ)).toBe(480); // a 4/4 bar cut short
+    expect(pickupTicks(meters([0, 4, 4]), PPQ)).toBe(0);
+    expect(pickupTicks(meters([0, 4, 4], [1920, 3, 4]), PPQ)).toBe(0); // a full bar, then 3/4
+    expect(pickupTicks(meters([0, 4, 4], [1920, 2, 4], [2880, 4, 4]), PPQ)).toBe(0); // one short bar later on
+    expect(pickupTicks(meters([0, 3, 4], [1440, 3, 4]), PPQ)).toBe(0); // the same meter again
+  });
+
+  it('counts the song meter backwards before a pickup, from its first downbeat', () => {
+    const grid = new MeterGrid(NOCTURNE, 384);
+    expect(grid.pickupEnd).toBe(192);
+    expect(grid.barAt(0)).toMatchObject({ index: 0, startTick: 0, endTick: 192, beats: 1 });
+    expect(grid.barAt(192)).toMatchObject({ index: 1, startTick: 192, beats: 12, beatTicks: 192 });
+    // Bar -1 and the pickup make one 12/8 bar.
+    expect(grid.barAt(-1)).toMatchObject({ index: -1, startTick: 192 - 2304, endTick: 0, beats: 12, beatTicks: 192 });
+    expect(grid.barAt(-2200)).toMatchObject({ index: -2, startTick: 192 - 2 * 2304, endTick: 192 - 2304 });
+    const before = lines(grid, -2112, 192, 0);
+    expect(before.filter(([, k]) => k === 'bar').map(([t]) => t)).toEqual([-2112, 0, 192]);
+    expect(before.filter(([, k]) => k === 'beat')).toHaveLength(10);
+  });
+
+  it('keeps the beats before a pickup on the pulse when the pickup is part of a beat', () => {
+    // An eighth-note pickup into 4/4.
+    const grid = new MeterGrid(meters([0, 1, 8], [240, 4, 4]), PPQ);
+    expect(lines(grid, -1680, 240, 0)).toEqual([
+      [-1680, 'bar'],
+      [-1200, 'beat'],
+      [-720, 'beat'],
+      [-240, 'beat'],
+      [0, 'bar'],
+      [240, 'bar'],
+    ]);
+  });
+
+  it('counts in a full bar of the bar before, without a pickup', () => {
+    const grid = new MeterGrid([{ tick: 0, meter: [4, 4] }], PPQ);
+    expect(grid.countInStart(0)).toBe(-1920);
+    expect(grid.countInStart(1920 * 2 + 480)).toBe(1920 + 480);
+    const changes = new MeterGrid(meters([0, 3, 4], [2880, 4, 4]), PPQ);
+    expect(changes.countInStart(2880)).toBe(1440); // a bar of the 3/4 before
+  });
+
+  it('counts a pickup in with a bar of the song meter, the pickup in its place', () => {
+    const nocturne = new MeterGrid(NOCTURNE, 384);
+    // Eleven eighths, then the pickup is the twelfth.
+    expect(nocturne.countInStart(0)).toBe(192 - 2304);
+    expect(nocturne.countInStart(192)).toBe(192 - 2304); // from the downbeat: a whole bar
+    expect(nocturne.countInStart(192 + 2304)).toBe(192); // later on, as before
+
+    // A long pickup gets a whole bar of count before its own: 1 2 3 4 | 1 (pickup on 2 3 4) | 1.
+    const long = new MeterGrid(meters([0, 3, 4], [1440, 4, 4]), PPQ);
+    expect(long.countInStart(0)).toBe(1440 - 2 * 1920);
   });
 });

@@ -1,0 +1,30 @@
+/* The run events lane's label and menu, laid over the canvas. Like the pedal lane, it shares the audio lane's .lane-* layout and menu look. */
+
+/* "Events" and its menu button only just fit the label column: tighter than the other lanes' labels. */
+.events-title {
+  gap: 0;
+  letter-spacing: 0.04em;
+}
+
+.events-hint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--lane-head) + 12px);
+  right: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  line-height: var(--lane-h);
+  color: var(--text-faint);
+}
+
+.events-menu-btn {
+  height: 14px;
+}
+
+.events-menu-note {
+  margin-top: 4px;
+  max-width: 290px;
+}

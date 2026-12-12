@@ -50,6 +50,19 @@ export interface PedalSpan {
   durationTicks: number;
 }
 
+/** What a run event does (see events.ts): Spotlight doubles the score, Freestyle lets the player play anything. */
+export type MapEventKind = 'spotlight' | 'freestyle';
+
+/**
+ * A run event: a stretch of the song that plays by different rules, placed
+ * by the mapper. In ticks, so it keeps its beats like the notes.
+ */
+export interface MapEvent {
+  tick: number;
+  durationTicks: number;
+  kind: MapEventKind;
+}
+
 export interface TempoPoint {
   tick: number;
   bpm: number;
@@ -131,6 +144,12 @@ export interface KlaviMap {
    * (audio/sustain.ts); an empty list is a pedal that was never pressed.
    */
   pedal?: PedalSpan[];
+  /**
+   * Run events (see events.ts): sorted, apart, at most touching. They change
+   * how notes inside them are scored, so they're part of mapFingerprint.
+   * Without any, the whole song plays by the usual rules.
+   */
+  events?: MapEvent[];
 }
 
 /** Smallest keyboard Klavi supports (decided: 49 keys, no octave folding). */

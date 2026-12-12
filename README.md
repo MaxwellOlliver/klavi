@@ -41,6 +41,15 @@ Pick one in song select, above Hands and Speed:
 | Survival | Normal with a health bar. Misses drain it, good hits refill it, and the run fails when it empties. |
 | Auto play | Klavi plays your part so you can watch and listen. Not scored or saved. |
 
+### Run events
+
+A map can mark stretches of the song that play by different rules (placed in Studio's events lane). A band falls with the notes to warn you one is coming, the arena changes while it runs, and a banner at the top shows how long is left.
+
+| Event | What it does | How it looks |
+|---|---|---|
+| Spotlight | Every note that starts inside it scores double (accuracy and grades still use plain points). | A gold stage: sweeping lights, gold-edged notes with a sheen, spark bursts on Perfect and Great, burning crackle on held notes. |
+| Freestyle | Play whatever you like. Its notes still fall, as faint ghosts, if you'd rather play them as written, but nothing in it is judged: no misses, no combo break, not in the total. | An aurora with stars. Your own notes send a ripple along the line and a ribbon of light up their lane; a ghost you play as written fills in and turns to dust. |
+
 ## How it fits together
 
 ```
@@ -59,7 +68,7 @@ src/
     input/
       midiInput.ts        Web MIDI, judged on event.timeStamp
       keyboardInput.ts    QWERTY fallback
-    judge/Judge.ts        hit windows, combo, accuracy, pending chord for wait mode
+    judge/Judge.ts        hit windows, combo, accuracy, score, pending chord for wait mode
     judge/modes.ts        play modes and survival health
     judge/AutoPlayer.ts   presses the player's notes on time in auto play
     map/
@@ -68,10 +77,12 @@ src/
       compile.ts          map + chosen hands → notes in ms, player vs accompaniment
       importMidi.ts       .mid → map (hand split heuristics, sustain pedal)
       pedal.ts            sustain pedal spans: merge, replace a stretch, ticks → ms
+      events.ts           run events (Spotlight, Freestyle): parse, keep apart, ticks → ms
       demo.ts             Bach, Prelude in C BWV 846, bars 1–11
       songs/              bundled maps made from MIDI files (Chopin, Nocturne Op. 9 No. 2)
     render/
       Renderer.ts         PixiJS neon playfield, pooled sprites, HUD drawn in canvas
+      EventFx.ts          run events: arenas, warning bands, banner, tile effects, particles
       keyboardLayout.ts   key geometry, range → displayed octaves
   state/store.ts          zustand vanilla store (settings persist to localStorage)
   state/songLibrary.ts    the songs song select lists (imports kept in IndexedDB)
@@ -109,11 +120,13 @@ Design rules the code follows:
 
 These follow the decided rules: a note you never hit breaks the combo, and an early or late hit keeps the combo but scores less. Wrong notes aren't penalised; they're counted as "extra notes". In Practice you may play the pending chord early, which scores as Meh.
 
+The score on screen and in the results is these points with run events applied: a Spotlight doubles the points of its notes. Accuracy is always worked out from the plain points, so a Spotlight never pushes it past 100%. Freestyle notes aren't judged at all; Practice doesn't wait for them, and Survival health doesn't change during a Freestyle.
+
 Survival health starts full and changes on every judgment: Miss −12%, Meh −4%, Good −1%, Great +1%, Perfect +2%. Nine misses in a row from full health fail the run, which then shows grade F.
 
 Grades: SS = 100%, S ≥ 95% with no misses, A ≥ 90%, B ≥ 80%, C ≥ 70%, else D.
 
-Personal bests come only from Normal or Survival runs at 100% speed or faster. Each song keeps one per hand choice (Left, Right, Both), shown in song select with its grade on the song's row. Slower and Practice runs count as plays and show as your last practice run. A failed Survival run counts as a play only, and Auto play isn't recorded. Bests follow a song's notes, not its file: re-importing a song keeps its best, and editing its notes starts a new one.
+Personal bests come only from Normal or Survival runs at 100% speed or faster. Each song keeps one per hand choice (Left, Right, Both), shown in song select with its grade on the song's row. Slower and Practice runs count as plays and show as your last practice run. A failed Survival run counts as a play only, and Auto play isn't recorded. Bests follow a song's notes, not its file: re-importing a song keeps its best, and editing its notes (or its run events) starts a new one.
 
 ## Bundled songs
 
@@ -142,6 +155,7 @@ The **Studio** tab opens on your maps, kept in this browser. **New map** starts 
 
 - **Record**: press `R`, and after a one-bar count-in play along on your MIDI keyboard (or the computer keyboard). Notes land where you played them, and the take comes in selected so `Q` snaps it to the grid.
 - **Sustain pedal**: play your keyboard's pedal while recording and it's kept with the map, in the pedal lane under the audio track, so the song sounds the way you pedalled it in Studio, song select and the game (it's never scored). A take that uses the pedal replaces the pedal where it plays. Adjust it by hand like notes: drag a press to move it, drag its ends to change when the pedal goes down and comes up (Alt ignores the grid), double-click the lane to add a press and right-click to delete one. Remove pedal in the lane's menu goes back to the automatic pedal, which lets each note ring a little. Imported `.mid` files bring their pedal too.
+- **Run events**: the lane under the pedal holds the map's Spotlights and Freestyles (see Run events above). Double-click it to add a Spotlight two bars long, double-click an event to switch it between Spotlight and Freestyle, drag an event or its ends to move or resize it, and right-click to delete it. The lane's ⋯ menu adds either kind at the start marker. Each event tints the notes it covers.
 - **Two cursors, like Reaper**: the violet start marker (click the bar numbers) is where playback and recording begin; the play cursor moves while playing and jumps back to the start marker when you stop, so you can retake. `Shift+Space` pauses where you are instead.
 - **Add notes like Reaper's MIDI editor**: double-click the grid to add a note in that lane (its length is the Length setting, its hand the Hand setting). Drag a note to move it or change its lane, drag its right edge to resize it (Alt ignores the grid), right-click to delete. Drag on empty grid to select a box of notes; `[` and `]` put the selection in the left or right hand.
 - **Grid and metronome** follow the map's tempo and time signature. Set the tempo by typing it or with Tap. Changing it keeps notes on their beats.

@@ -40,6 +40,13 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
           lane&apos;s label goes back to that. It never affects scoring.
         </p>
         <p className="muted ed-help">
+          <strong>Events:</strong> the lane under the pedal holds the song&apos;s run events. A <strong>Spotlight</strong> doubles the score of the notes
+          inside it, for a solo or a big moment. In a <strong>Freestyle</strong> the player plays whatever they like: its notes fall as faint ghosts for
+          anyone who wants to play them as written, and nothing in it is judged. Double-click the lane to add a Spotlight two bars long, double-click an
+          event to switch it to a Freestyle and back, drag it or its ends to move or resize it, and right-click to delete it. Changing events resets the
+          song&apos;s personal bests, since they change how it&apos;s scored.
+        </p>
+        <p className="muted ed-help">
           <strong>Audio:</strong> drop the song on the timeline, or use Load audio in the audio lane. Drag a clip to line its beats up with the grid; drag its
           ends to trim, Alt+drag an end to stretch, and hold Shift to snap to the grid. Split (<kbd>B</kbd>) and delete parts to make a shorter version.
           Click a clip to set its start, speed and trim exactly in the bar at the bottom. The knob and speaker next to the lane&apos;s label set its volume

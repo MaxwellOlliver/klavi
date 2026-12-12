@@ -40,6 +40,7 @@ export function Results({ game }: { game: Game | null }) {
     `${Math.round(results.rate * 100)}% speed`,
     ...(results.extraNotes > 0 && !auto ? [`${results.extraNotes} extra notes`] : []),
     ...(results.skipped > 0 ? [`${results.skipped} out of reach, skipped`] : []),
+    ...(results.freestyleNotes > 0 ? [`${results.freestyleNotes} freestyle notes`] : []),
   ];
 
   const newBest = lastRun?.newBest ?? false;

@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { bachPreludeDemo } from '../map/demo';
+import type { MapEvent, MapEventKind } from '../map/types';
 import {
+  addEvent,
   addNotes,
   addPress,
+  clearEvents,
+  deleteEvent,
+  moveEvent,
+  setEventEdge,
+  setEventKind,
   clearPedal,
   clipDurationMs,
   clipEndMs,
@@ -10,10 +17,12 @@ import {
   docFromMap,
   emptyDoc,
   mapFromDoc,
+  meterOf,
   moveClip,
   moveNotes,
   movePress,
   partForHand,
+  pickupMeterOf,
   quantizeNotes,
   recordPedal,
   resizeNotes,
@@ -21,6 +30,7 @@ import {
   setColors,
   setCover,
   setDifficulty,
+  setMeter,
   setPressEdge,
   setTempo,
   splitClip,
@@ -257,6 +267,49 @@ describe('sustain pedal', () => {
   });
 });
 
+describe('editing run events', () => {
+  const ev = (tick: number, durationTicks: number, kind: MapEventKind = 'spotlight'): MapEvent => ({ tick, durationTicks, kind });
+  const withEvents = (...events: MapEvent[]) => ({ ...emptyDoc(), events });
+
+  it('adds an event, cut short at the next one, and never on top of another', () => {
+    expect(addEvent(emptyDoc(), 3840, 7680, 'freestyle').events).toEqual([ev(3840, 7680, 'freestyle')]);
+    const doc = withEvents(ev(0, 3840), ev(7680, 3840));
+    expect(addEvent(doc, 3840, 7680, 'freestyle').events).toEqual([ev(0, 3840), ev(3840, 3840, 'freestyle'), ev(7680, 3840)]); // touching both
+    expect(addEvent(doc, 100, 960, 'freestyle')).toBe(doc);
+  });
+
+  it('moves an event between its neighbours, and its start or end within them', () => {
+    const doc = withEvents(ev(0, 3840), ev(7680, 3840, 'freestyle'), ev(15360, 3840));
+    expect(moveEvent(doc, 1, 960).events![1]).toEqual(ev(8640, 3840, 'freestyle'));
+    expect(moveEvent(doc, 1, 99999).events![1]).toEqual(ev(11520, 3840, 'freestyle'));
+    expect(moveEvent(doc, 1, -99999).events![1]).toEqual(ev(3840, 3840, 'freestyle'));
+    expect(setEventEdge(doc, 1, 'end', 99999, 240).events![1]).toEqual(ev(7680, 7680, 'freestyle'));
+    expect(setEventEdge(doc, 1, 'start', 0, 240).events![1]).toEqual(ev(3840, 7680, 'freestyle'));
+    expect(setEventEdge(doc, 1, 'end', 0, 240).events![1]).toEqual(ev(7680, 240, 'freestyle'));
+  });
+
+  it('switches an event between Spotlight and Freestyle', () => {
+    const doc = withEvents(ev(0, 3840));
+    expect(setEventKind(doc, 0, 'freestyle').events).toEqual([ev(0, 3840, 'freestyle')]);
+    expect(setEventKind(doc, 0, 'spotlight')).toBe(doc);
+  });
+
+  it('deletes events, and the last one leaves the map without any', () => {
+    const doc = withEvents(ev(0, 3840), ev(7680, 3840));
+    expect(deleteEvent(doc, 0).events).toEqual([ev(7680, 3840)]);
+    expect('events' in deleteEvent(deleteEvent(doc, 0), 0)).toBe(false);
+    expect('events' in clearEvents(doc)).toBe(false);
+    expect('events' in mapFromDoc(withEvents())).toBe(false);
+  });
+
+  it('keeps events through the map, on their beats when the tempo changes', () => {
+    const map = { ...bachPreludeDemo(), events: [ev(3840, 7680, 'freestyle')] };
+    const doc = docFromMap(map);
+    expect(doc.events).toEqual([ev(3840, 7680, 'freestyle')]);
+    expect(mapFromDoc(setTempo(doc, 90)).events).toEqual([ev(3840, 7680, 'freestyle')]);
+  });
+});
+
 describe('editing pedal presses', () => {
   const span = (tick: number, durationTicks: number) => ({ tick, durationTicks });
   const pedalled = (...spans: { tick: number; durationTicks: number }[]) => ({ ...emptyDoc(), pedal: spans });
@@ -305,5 +358,54 @@ describe('editing pedal presses', () => {
     expect(deletePress(doc, 0).pedal).toEqual([span(960, 480)]);
     expect(deletePress(deletePress(doc, 1), 0).pedal).toEqual([]);
     expect(deletePress(doc, 5)).toBe(doc);
+  });
+});
+
+describe('time signature', () => {
+  // Like Chopin's Op. 9 No. 2: an eighth-note pickup bar, then 12/8.
+  const nocturne = (): EditorDoc => ({
+    ...emptyDoc(),
+    ppq: 384,
+    meters: [
+      { tick: 0, meter: [1, 8] },
+      { tick: 192, meter: [12, 8] },
+    ],
+  });
+
+  it('is the meter after a pickup bar', () => {
+    expect(meterOf(nocturne())).toEqual([12, 8]);
+    expect(pickupMeterOf(nocturne())).toEqual([1, 8]);
+    expect(meterOf(emptyDoc())).toEqual([4, 4]);
+    expect(pickupMeterOf(emptyDoc())).toBeNull();
+  });
+
+  it('changes the meter after a pickup bar and keeps the pickup', () => {
+    const doc = { ...nocturne(), meters: [...nocturne().meters, { tick: 192 + 2304 * 8, meter: [6, 8] as const }] };
+    const changed = setMeter(doc, 9, 8);
+    expect(changed.meters).toEqual([
+      { tick: 0, meter: [1, 8] },
+      { tick: 192, meter: [9, 8] },
+      { tick: 192 + 2304 * 8, meter: [6, 8] }, // later changes stay
+    ]);
+    expect(meterOf(changed)).toEqual([9, 8]);
+    expect(meterOf(setMeter(changed, 12, 8))).toEqual([12, 8]);
+  });
+
+  it('starts a meter at tick 0 when its bars are no longer than the pickup', () => {
+    const doc = nocturne();
+    // A 2/16 bar is as long as the 1/8 pickup, which can't stay a pickup.
+    expect(setMeter(doc, 2, 16).meters).toEqual([{ tick: 0, meter: [2, 16] }]);
+    expect(meterOf(setMeter(doc, 2, 16))).toEqual([2, 16]);
+  });
+
+  it('sets the first meter of a map without a pickup, as before', () => {
+    expect(setMeter(emptyDoc(), 3, 4).meters).toEqual([{ tick: 0, meter: [3, 4] }]);
+    // A full first bar before a change isn't a pickup.
+    const doc = { ...emptyDoc(), meters: [{ tick: 0, meter: [4, 4] as const }, { tick: 3840, meter: [3, 4] as const }] };
+    expect(meterOf(doc)).toEqual([4, 4]);
+    expect(setMeter(doc, 6, 8).meters).toEqual([
+      { tick: 0, meter: [6, 8] },
+      { tick: 3840, meter: [3, 4] },
+    ]);
   });
 });
